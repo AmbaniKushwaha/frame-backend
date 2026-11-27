@@ -1,0 +1,64 @@
+<%- include('../partials/head', { title }) %>
+<%- include('../partials/nav') %>
+<main class="page-wrap narrow-page">
+  <a class="back-link" href="/">← Back to your feed</a>
+  <div class="page-heading compact-heading">
+    <div>
+      <div class="eyebrow">ACTIVITY ON YOUR POSTS</div>
+      <h1>Notifications<span class="heading-dot">.</span></h1>
+      <p class="muted">Likes and comments from people on Frame.</p>
+    </div>
+    <% const hasUnread = notifications.some((n) => !n.read); %>
+    <% if (notifications.length) { %>
+      <form action="/notifications/read-all" method="post" data-notifications-read-all>
+        <button class="button button-outline" type="submit" <%= hasUnread ? '' : 'disabled' %>>Mark all as read</button>
+      </form>
+    <% } %>
+  </div>
+  <% if (!notifications.length) { %>
+    <div class="empty-card">
+      <div class="empty-art">✳</div>
+      <h2>All caught up.</h2>
+      <p>When someone likes or comments on your photos or Reels, you’ll see it here.</p>
+      <a class="button button-dark" href="/">Back to your feed</a>
+    </div>
+  <% } else { %>
+    <ul class="people-card notification-list">
+      <% notifications.forEach((item) => { %>
+        <% const postThumb = item.post.mediaType === 'video' ? item.post.video : (item.post.images?.[0] || item.post.image); %>
+        <li class="notification-item <%= item.read ? '' : 'is-unread' %>" data-notification-item="<%= item._id %>">
+          <a class="avatar avatar-small" href="/users/<%= item.actor.username %>" aria-label="<%= item.actor.name %>">
+            <% if (item.actor.avatar) { %><img src="<%= item.actor.avatar %>" alt=""><% } else { %><%= item.actor.name.charAt(0).toUpperCase() %><% } %>
+          </a>
+          <div class="notification-body">
+            <p class="notification-text">
+              <a class="notification-actor" href="/users/<%= item.actor.username %>"><strong><%= item.actor.name %></strong> <small>@<%= item.actor.username %></small></a>
+              <% if (item.type === 'like') { %>
+                liked your <%= item.post.mediaType === 'video' ? 'reel' : 'post' %>.
+              <% } else { %>
+                commented on your <%= item.post.mediaType === 'video' ? 'reel' : 'post' %><% if (item.commentText) { %>: “<%= item.commentText %>”<% } %>.
+              <% } %>
+            </p>
+            <div class="notification-meta">
+              <time><%= formatDate(item.createdAt) %></time>
+              <a class="notification-post-link" href="/posts/<%= item.post._id || item.post.id %>">View post ↗</a>
+              <% if (!item.read) { %>
+                <form class="action-inline-form" action="/notifications/<%= item._id %>/read" method="post" data-notification-read data-notification-id="<%= item._id %>">
+                  <button class="notification-read-btn" type="submit">Mark read</button>
+                </form>
+              <% } %>
+            </div>
+          </div>
+          <a class="notification-thumb" href="/posts/<%= item.post._id || item.post.id %>" aria-label="Open post">
+            <% if (item.post.mediaType === 'video') { %>
+              <video src="<%= postThumb %>#t=0.1" muted playsinline preload="metadata" aria-hidden="true"></video>
+            <% } else { %>
+              <img src="<%= postThumb %>" alt="" loading="lazy">
+            <% } %>
+          </a>
+        </li>
+      <% }) %>
+    </ul>
+  <% } %>
+</main>
+<%- include('../partials/foot') %>

@@ -1,0 +1,4 @@
+<%- include('partials/head', { title }) %>
+<% if (currentUser) { %><%- include('partials/nav') %><% } %>
+<main class="error-page"><div class="error-mark">f.</div><div class="eyebrow">A SMALL DETOUR</div><h1><%= title %><span class="heading-dot">.</span></h1><p class="muted"><%= message %></p><a class="button button-dark" href="<%= currentUser ? '/' : '/login' %>">Back to Frame <span>↗</span></a></main>
+<%- include('partials/foot') %>

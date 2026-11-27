@@ -1,0 +1,32 @@
+<% if (locals.currentUser) { %>
+  <div id="likes-modal" class="likes-modal" role="dialog" aria-modal="true" aria-labelledby="likes-modal-title" hidden>
+    <div class="viewer-backdrop" data-likes-close></div>
+    <div class="likes-dialog">
+      <div class="likes-dialog-head">
+        <h2 id="likes-modal-title">Liked by</h2>
+        <button class="likes-close-btn" type="button" data-likes-close aria-label="Close likes list">×</button>
+      </div>
+      <ul class="likes-list"></ul>
+    </div>
+  </div>
+  <div id="delete-confirm-modal" class="likes-modal delete-modal" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title" hidden>
+    <div class="viewer-backdrop" data-delete-close></div>
+    <div class="likes-dialog delete-dialog">
+      <div class="likes-dialog-head">
+        <h2 id="delete-modal-title">Delete post?</h2>
+        <button class="likes-close-btn" type="button" data-delete-close aria-label="Close confirmation dialog">×</button>
+      </div>
+      <div class="delete-dialog-body">
+        <p class="delete-dialog-copy">This will permanently remove this post, its media files, likes, comments, and notifications. This action cannot be undone.</p>
+        <p class="comment-error delete-modal-error" role="status" hidden></p>
+        <div class="delete-dialog-actions">
+          <button class="button button-outline" type="button" data-delete-close>Cancel</button>
+          <button class="button button-danger" type="button" data-delete-confirm>Delete</button>
+        </div>
+      </div>
+    </div>
+  </div>
+<% } %>
+<script src="/js/main.js" defer></script>
+</body>
+</html>

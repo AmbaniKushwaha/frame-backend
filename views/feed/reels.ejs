@@ -1,0 +1,42 @@
+<%- include('../partials/head', { title }) %>
+<%- include('../partials/nav') %>
+<main class="page-wrap narrow-page reels-page">
+  <div class="page-heading">
+    <div>
+      <div class="eyebrow">SHORT VIDEO MOMENTS</div>
+      <h1>Reels<span class="heading-dot">.</span></h1>
+      <p class="muted">Short clips up to 90 seconds from people on Frame.</p>
+    </div>
+    <a class="button button-dark" href="/posts/new?type=video">Share a reel <span>↗</span></a>
+  </div>
+  <% if (!reels.length) { %>
+    <div class="empty-card">
+      <div class="empty-art">▶</div>
+      <h2>No reels shared yet.</h2>
+      <p>Share an MP4 or WebM clip up to 90 seconds to start the stream.</p>
+      <a class="button button-dark" href="/posts/new?type=video">Post your first reel</a>
+    </div>
+  <% } else { %>
+    <div class="reel-list">
+      <% reels.forEach((reel, i) => { %>
+        <article class="post-card reel-card" data-post-card="<%= reel.id %>" style="--delay:<%= Math.min(i * 60, 360) %>ms">
+          <div class="post-top">
+            <a class="person-link" href="/users/<%= reel.author.username %>">
+              <span class="avatar"><% if (reel.author.avatar) { %><img src="<%= reel.author.avatar %>" alt=""><% } else { %><%= reel.author.name.charAt(0).toUpperCase() %><% } %></span>
+              <span><strong><%= reel.author.name %></strong><small>@<%= reel.author.username %></small></span>
+            </a>
+            <div class="post-meta">
+              <time><%= formatDate(reel.createdAt) %></time>
+              <%- include('../partials/post-options', { post: reel }) %>
+            </div>
+          </div>
+          <div class="reel-video-wrap">
+            <video class="reel-video" src="<%= reel.video %>" controls playsinline preload="metadata" data-feed-video aria-label="<%= reel.caption || `Reel by ${reel.author.name}` %>"></video>
+          </div>
+          <%- include('../partials/post-interactions', { post: reel }) %>
+        </article>
+      <% }) %>
+    </div>
+  <% } %>
+</main>
+<%- include('../partials/foot') %>

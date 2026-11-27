@@ -1,0 +1,28 @@
+<% if (currentUser && post.author.id === currentUser.id) { %>
+  <div class="post-options-menu" data-post-menu>
+    <button
+      class="post-options-btn"
+      type="button"
+      aria-haspopup="menu"
+      aria-expanded="false"
+      aria-controls="post-menu-<%= post.id %>"
+      aria-label="<%= post.isVideo ? 'Reel options' : 'Post options' %>"
+      title="<%= post.isVideo ? 'Reel options' : 'Post options' %>"
+    >
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/>
+      </svg>
+    </button>
+    <div id="post-menu-<%= post.id %>" class="post-options-dropdown" role="menu" aria-label="<%= post.isVideo ? 'Reel actions' : 'Post actions' %>" hidden>
+      <a class="profile-menu-item" href="/posts/<%= post.id %>/edit" role="menuitem">Edit <%= post.isVideo ? 'reel' : 'post' %></a>
+      <button
+        class="profile-menu-item profile-menu-logout"
+        type="button"
+        role="menuitem"
+        data-post-delete-trigger
+        data-post-id="<%= post.id %>"
+        data-media-type="<%= post.isVideo ? 'video' : 'image' %>"
+      >Delete <%= post.isVideo ? 'reel' : 'post' %></button>
+    </div>
+  </div>
+<% } %>

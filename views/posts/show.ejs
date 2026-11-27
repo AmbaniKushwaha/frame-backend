@@ -1,0 +1,45 @@
+<%- include('../partials/head', { title }) %>
+<%- include('../partials/nav') %>
+<main class="page-wrap narrow-page">
+  <a class="back-link" href="/notifications">← Back to notifications</a>
+  <article class="post-card" data-post-card="<%= post.id %>">
+    <div class="post-top">
+      <a class="person-link" href="/users/<%= post.author.username %>">
+        <span class="avatar"><% if (post.author.avatar) { %><img src="<%= post.author.avatar %>" alt=""><% } else { %><%= post.author.name.charAt(0).toUpperCase() %><% } %></span>
+        <span><strong><%= post.author.name %></strong><small>@<%= post.author.username %></small></span>
+      </a>
+      <div class="post-meta">
+        <time><%= formatDate(post.createdAt) %></time>
+        <%- include('../partials/post-options', { post }) %>
+      </div>
+    </div>
+    <% const photos = post.photos; %>
+    <% if (post.isVideo) { %>
+      <div class="post-video-wrap">
+        <video class="post-video" src="<%= post.video %>" controls playsinline preload="metadata" data-feed-video aria-label="<%= post.caption || `Video by ${post.author.name}` %>"></video>
+      </div>
+    <% } else if (photos.length === 1) { %>
+      <a class="post-image-wrap" href="/users/<%= post.author.username %>"><img class="post-image" src="<%= photos[0] %>" alt="<%= post.caption || `Photo by ${post.author.name}` %>" loading="lazy"></a>
+    <% } else if (photos.length > 1) { %>
+      <div class="post-carousel" data-carousel tabindex="0" aria-roledescription="carousel" aria-label="Post photos">
+        <div class="carousel-viewport">
+          <div class="carousel-track">
+            <% photos.forEach((photo, index) => { %>
+              <a class="carousel-slide post-image-wrap" href="/users/<%= post.author.username %>"><img class="post-image" src="<%= photo %>" alt="<%= post.caption ? `${post.caption} (${index + 1} of ${photos.length})` : `Photo ${index + 1} of ${photos.length} by ${post.author.name}` %>" loading="lazy"></a>
+            <% }) %>
+          </div>
+          <span class="carousel-count" aria-live="polite">1 of <%= photos.length %></span>
+          <button class="carousel-btn carousel-prev" type="button" aria-label="Previous photo" disabled>←</button>
+          <button class="carousel-btn carousel-next" type="button" aria-label="Next photo">→</button>
+        </div>
+        <div class="carousel-dots" role="tablist" aria-label="Choose a photo">
+          <% photos.forEach((_, index) => { %>
+            <button class="carousel-dot <%= index === 0 ? 'is-active' : '' %>" type="button" role="tab" aria-selected="<%= index === 0 ? 'true' : 'false' %>" aria-label="Photo <%= index + 1 %> of <%= photos.length %>" data-index="<%= index %>"></button>
+          <% }) %>
+        </div>
+      </div>
+    <% } %>
+    <%- include('../partials/post-interactions', { post }) %>
+  </article>
+</main>
+<%- include('../partials/foot') %>

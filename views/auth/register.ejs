@@ -1,0 +1,20 @@
+<%- include('../partials/head', { title }) %>
+<main class="auth-shell">
+  <a class="brand auth-brand" href="/"><span class="brand-mark">f.</span><span>frame</span></a>
+  <section class="auth-card">
+    <div class="eyebrow">MAKE SPACE FOR WHAT YOU SEE</div>
+    <h1>Start collecting<br>little moments.</h1>
+    <p class="muted">A place for your point of view, and the people who get it.</p>
+    <% if (notice) { %><div class="notice notice-<%= notice.type %>" role="status"><%= notice.text %></div><% } %>
+    <form class="form-stack" action="/register" method="post">
+      <label>Your name<input name="name" autocomplete="name" maxlength="60" required placeholder="Alex Morgan"></label>
+      <label>Username<input name="username" autocomplete="username" minlength="3" maxlength="24" required placeholder="alexmorgan"></label>
+      <label>Email address<input type="email" name="email" autocomplete="email" required placeholder="you@example.com"></label>
+      <label>Password<input type="password" name="password" autocomplete="new-password" minlength="8" required placeholder="At least 8 characters"></label>
+      <button class="button button-dark button-full" type="submit">Create your account <span>↗</span></button>
+    </form>
+    <p class="auth-switch">Already have an account? <a href="/login">Sign in</a></p>
+  </section>
+  <div class="auth-note">A quieter corner of the internet.</div>
+</main>
+<%- include('../partials/foot') %>
