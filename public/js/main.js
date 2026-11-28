@@ -358,21 +358,52 @@ if (modeTabs.length && modePanels.length) {
 if (postForm) {
   const existingPhotoGrid = document.querySelector('.existing-preview-grid');
   const existingVideoWrap = document.querySelector('.existing-video-wrap');
+  const submitBtn = postForm.querySelector('button[type="submit"]');
+  const originalSubmitHtml = submitBtn ? submitBtn.innerHTML : '';
+
+  const resetSubmissionLock = () => {
+    delete postForm.dataset.submitting;
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.removeAttribute('aria-busy');
+      submitBtn.innerHTML = originalSubmitHtml;
+    }
+  };
+
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) resetSubmissionLock();
+  });
+
   postForm.addEventListener('submit', (event) => {
-    if (existingVideoWrap) return;
-    if (activeMediaMode === 'video') {
-      if (!videoInput?.files?.length) {
-        event.preventDefault();
-        setUploadFeedback('Choose an MP4 or WebM video to share.');
-      }
+    if (postForm.dataset.submitting === 'true') {
+      event.preventDefault();
       return;
     }
-    const keptCount = existingPhotoGrid
-      ? existingPhotoGrid.querySelectorAll('.existing-preview-item').length
-      : 0;
-    if (keptCount + selectedFiles.length === 0) {
-      event.preventDefault();
-      setUploadFeedback(existingPhotoGrid ? 'A post needs at least one photo.' : 'Choose at least one photo to share.');
+
+    if (!existingVideoWrap) {
+      if (activeMediaMode === 'video') {
+        if (!videoInput?.files?.length) {
+          event.preventDefault();
+          setUploadFeedback('Choose an MP4 or WebM video to share.');
+          return;
+        }
+      } else {
+        const keptCount = existingPhotoGrid
+          ? existingPhotoGrid.querySelectorAll('.existing-preview-item').length
+          : 0;
+        if (keptCount + selectedFiles.length === 0) {
+          event.preventDefault();
+          setUploadFeedback(existingPhotoGrid ? 'A post needs at least one photo.' : 'Choose at least one photo to share.');
+          return;
+        }
+      }
+    }
+
+    postForm.dataset.submitting = 'true';
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.setAttribute('aria-busy', 'true');
+      submitBtn.textContent = existingPhotoGrid || existingVideoWrap ? 'Saving…' : 'Sharing…';
     }
   });
 }
@@ -940,11 +971,37 @@ if (feedVideos.length) {
   reducedMotionQuery.addEventListener('change', enforceMotionPreference);
 
   feedVideos.forEach((video) => {
+    const syncMuteButton = () => {
+      const wrap = video.closest('.post-video-wrap, .reel-video-wrap');
+      const muteBtn = wrap?.querySelector('[data-video-mute]');
+      if (!muteBtn) return;
+      const isMuted = Boolean(video.muted || video.volume === 0);
+      muteBtn.setAttribute('aria-pressed', String(isMuted));
+      muteBtn.setAttribute('aria-label', isMuted ? 'Unmute audio' : 'Mute audio');
+      muteBtn.setAttribute('title', isMuted ? 'Unmute audio' : 'Mute audio');
+      const mutedIcon = muteBtn.querySelector('.mute-icon-muted');
+      const soundIcon = muteBtn.querySelector('.mute-icon-sound');
+      if (mutedIcon) mutedIcon.hidden = !isMuted;
+      if (soundIcon) soundIcon.hidden = isMuted;
+    };
+
+    syncMuteButton();
+    video.addEventListener('volumechange', syncMuteButton);
     video.addEventListener('play', () => {
       feedVideos.forEach((other) => {
         if (other !== video && !other.paused) other.pause();
       });
     });
+  });
+
+  document.addEventListener('click', (event) => {
+    const muteBtn = event.target.closest('[data-video-mute]');
+    if (!muteBtn) return;
+    const wrap = muteBtn.closest('.post-video-wrap, .reel-video-wrap');
+    const video = wrap?.querySelector('[data-feed-video]');
+    if (!video) return;
+    video.muted = !video.muted;
+    if (!video.muted && video.volume === 0) video.volume = 1;
   });
 
   if ('IntersectionObserver' in window) {
@@ -988,56 +1045,56 @@ const syncUnreadBadges = (count) => {
   });
 };
 
+const renderUserListRows = (listEl, users, emptyText = 'No users found.') => {
+  if (!listEl) return;
+  listEl.replaceChildren();
+  if (!users.length) {
+    const empty = document.createElement('li');
+    empty.className = 'likes-empty';
+    empty.textContent = emptyText;
+    listEl.appendChild(empty);
+    return;
+  }
+
+  users.forEach((user) => {
+    const li = document.createElement('li');
+    const link = document.createElement('a');
+    link.className = 'suggested-person likes-user-row';
+    link.href = `/users/${user.username}`;
+
+    const avatar = document.createElement('span');
+    avatar.className = 'avatar avatar-small';
+    if (user.avatar) {
+      const img = document.createElement('img');
+      img.src = user.avatar;
+      img.alt = '';
+      avatar.appendChild(img);
+    } else {
+      avatar.textContent = (user.name || user.username || '?').charAt(0).toUpperCase();
+    }
+
+    const info = document.createElement('span');
+    const strong = document.createElement('strong');
+    strong.textContent = user.name;
+    const small = document.createElement('small');
+    small.textContent = `@${user.username}`;
+    info.append(strong, small);
+
+    const arrow = document.createElement('span');
+    arrow.className = 'person-arrow';
+    arrow.textContent = '↗';
+
+    link.append(avatar, info, arrow);
+    li.appendChild(link);
+    listEl.appendChild(li);
+  });
+};
+
 const likesModal = document.querySelector('#likes-modal');
 if (likesModal) {
   const likesList = likesModal.querySelector('.likes-list');
   const likesCloseBtn = likesModal.querySelector('.likes-close-btn');
   let lastLikesTrigger = null;
-
-  const renderLikesUsers = (users) => {
-    if (!likesList) return;
-    likesList.replaceChildren();
-    if (!users.length) {
-      const empty = document.createElement('li');
-      empty.className = 'likes-empty';
-      empty.textContent = 'No likes yet.';
-      likesList.appendChild(empty);
-      return;
-    }
-
-    users.forEach((user) => {
-      const li = document.createElement('li');
-      const link = document.createElement('a');
-      link.className = 'suggested-person likes-user-row';
-      link.href = `/users/${user.username}`;
-
-      const avatar = document.createElement('span');
-      avatar.className = 'avatar avatar-small';
-      if (user.avatar) {
-        const img = document.createElement('img');
-        img.src = user.avatar;
-        img.alt = '';
-        avatar.appendChild(img);
-      } else {
-        avatar.textContent = (user.name || user.username || '?').charAt(0).toUpperCase();
-      }
-
-      const info = document.createElement('span');
-      const strong = document.createElement('strong');
-      strong.textContent = user.name;
-      const small = document.createElement('small');
-      small.textContent = `@${user.username}`;
-      info.append(strong, small);
-
-      const arrow = document.createElement('span');
-      arrow.className = 'person-arrow';
-      arrow.textContent = '↗';
-
-      link.append(avatar, info, arrow);
-      li.appendChild(link);
-      likesList.appendChild(li);
-    });
-  };
 
   const closeLikesModal = () => {
     if (likesModal.hidden) return;
@@ -1052,7 +1109,7 @@ if (likesModal) {
     try {
       users = JSON.parse(trigger.dataset.likedUsers || '[]');
     } catch {}
-    renderLikesUsers(users);
+    renderUserListRows(likesList, users, 'No likes yet.');
     likesModal.hidden = false;
     likesCloseBtn?.focus();
 
@@ -1066,7 +1123,7 @@ if (likesModal) {
           const data = await response.json();
           if (Array.isArray(data.likedUsers)) {
             trigger.dataset.likedUsers = JSON.stringify(data.likedUsers);
-            renderLikesUsers(data.likedUsers);
+            renderUserListRows(likesList, data.likedUsers, 'No likes yet.');
           }
         }
       } catch {}
@@ -1089,6 +1146,121 @@ if (likesModal) {
     }
   });
 }
+
+const followListModal = document.querySelector('#follow-list-modal');
+if (followListModal) {
+  const followList = followListModal.querySelector('.follow-users-list');
+  const followTitle = followListModal.querySelector('#follow-modal-title');
+  const followCloseBtn = followListModal.querySelector('.likes-close-btn');
+  let lastFollowTrigger = null;
+
+  const closeFollowModal = () => {
+    if (followListModal.hidden) return;
+    followListModal.hidden = true;
+    lastFollowTrigger?.focus();
+    lastFollowTrigger = null;
+  };
+
+  const openFollowModal = async (trigger) => {
+    lastFollowTrigger = trigger;
+    const { listKind = 'followers', username = '' } = trigger.dataset;
+    const isFollowers = listKind === 'followers';
+    const emptyText = isFollowers ? 'No followers yet.' : 'Not following anyone yet.';
+    if (followTitle) followTitle.textContent = isFollowers ? 'Followers' : 'Following';
+
+    let users = [];
+    try {
+      users = JSON.parse(trigger.dataset.users || '[]');
+    } catch {}
+    renderUserListRows(followList, users, emptyText);
+    followListModal.hidden = false;
+    followCloseBtn?.focus();
+
+    if (username) {
+      try {
+        const response = await fetch(`/users/${encodeURIComponent(username)}/${isFollowers ? 'followers' : 'following'}`, {
+          headers: { Accept: 'application/json', 'X-Requested-With': 'fetch' },
+        });
+        if (response.ok) {
+          const data = await response.json();
+          if (Array.isArray(data.users)) {
+            trigger.dataset.users = JSON.stringify(data.users);
+            renderUserListRows(followList, data.users, emptyText);
+          }
+        }
+      } catch {}
+    }
+  };
+
+  followListModal.querySelectorAll('[data-follow-close]').forEach((el) => {
+    el.addEventListener('click', closeFollowModal);
+  });
+
+  document.addEventListener('click', (event) => {
+    const trigger = event.target.closest('[data-follow-list-trigger]');
+    if (trigger) openFollowModal(trigger);
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !followListModal.hidden) {
+      event.preventDefault();
+      closeFollowModal();
+    }
+  });
+}
+
+document.addEventListener('submit', async (event) => {
+  const followForm = event.target.closest('[data-follow-form]');
+  if (!followForm) return;
+  event.preventDefault();
+  const btn = followForm.querySelector('button[type="submit"]');
+  const username = followForm.dataset.username || '';
+  const allButtons = username
+    ? Array.from(document.querySelectorAll(`[data-follow-form][data-username="${username}"] button[type="submit"]`))
+    : (btn ? [btn] : []);
+  allButtons.forEach((b) => { b.disabled = true; });
+
+  try {
+    const response = await fetch(followForm.action, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'X-Requested-With': 'fetch' },
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data.error || 'Could not update follow status.');
+    }
+
+    const isFollowing = Boolean(data.following);
+    allButtons.forEach((b) => {
+      b.textContent = isFollowing ? 'Following' : 'Follow';
+      b.classList.toggle('is-following', isFollowing);
+      b.classList.toggle('is-follow', !isFollowing);
+      b.setAttribute('aria-pressed', String(isFollowing));
+    });
+
+    const followersCountEl = document.querySelector('[data-followers-count]');
+    const followersLabelEl = document.querySelector('[data-followers-label]');
+    const followingCountEl = document.querySelector('[data-following-count]');
+    const followersTrigger = document.querySelector('[data-follow-list-trigger][data-list-kind="followers"]');
+
+    if (followersCountEl && typeof data.followersCount === 'number') {
+      followersCountEl.textContent = String(data.followersCount);
+    }
+    if (followersLabelEl && typeof data.followersCount === 'number') {
+      followersLabelEl.textContent = data.followersCount === 1 ? 'follower' : 'followers';
+    }
+    if (followingCountEl && typeof data.followingCount === 'number') {
+      followingCountEl.textContent = String(data.followingCount);
+    }
+    if (followersTrigger && Array.isArray(data.followers)) {
+      followersTrigger.dataset.users = JSON.stringify(data.followers);
+    }
+  } catch (error) {
+    showStatusNotice(error.message || 'Could not update follow status.', 'error');
+  } finally {
+    allButtons.forEach((b) => { b.disabled = false; });
+  }
+});
 
 const buildCommentItemElement = (postId, comment) => {
   const li = document.createElement('li');
@@ -1488,4 +1660,420 @@ if (deleteModal) {
       }
     }
   });
+}
+
+const syncUnreadMessagesBadges = (count) => {
+  const numeric = Math.max(0, Number(count) || 0);
+  const label = numeric > 99 ? '99+' : String(numeric);
+  document.querySelectorAll('[data-unread-messages-badge]').forEach((badge) => {
+    badge.textContent = label;
+    badge.hidden = numeric === 0;
+  });
+};
+
+const formatChatTime = (isoString) => {
+  try {
+    return new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' }).format(new Date(isoString));
+  } catch {
+    return '';
+  }
+};
+
+const buildChatBubbleElement = (msg, currentUserId) => {
+  const isOwn = typeof msg.isOwn === 'boolean' ? msg.isOwn : msg.senderId === currentUserId;
+  const li = document.createElement('li');
+  li.className = `chat-bubble-row ${isOwn ? 'is-own' : 'is-theirs'}`;
+  li.dataset.messageId = msg.id;
+
+  const bubble = document.createElement('div');
+  bubble.className = 'chat-bubble';
+
+  const textEl = document.createElement('p');
+  textEl.className = 'chat-text';
+  textEl.textContent = msg.text;
+
+  const metaEl = document.createElement('span');
+  metaEl.className = 'chat-meta';
+
+  const timeEl = document.createElement('time');
+  timeEl.dateTime = msg.createdAt;
+  timeEl.textContent = formatChatTime(msg.createdAt);
+  metaEl.appendChild(timeEl);
+
+  if (isOwn) {
+    const readSpan = document.createElement('span');
+    readSpan.className = 'chat-read-status';
+    readSpan.dataset.readStatus = '';
+    readSpan.textContent = msg.readByOther ? ' · Read' : ' · Sent';
+    metaEl.appendChild(readSpan);
+  }
+
+  bubble.append(textEl, metaEl);
+  li.appendChild(bubble);
+  return li;
+};
+
+const chatScroll = document.querySelector('[data-chat-scroll]');
+const chatMessagesList = document.querySelector('[data-chat-messages]');
+const chatForm = document.querySelector('[data-chat-form]');
+const inboxList = document.querySelector('[data-inbox-list]');
+const activeConvId = chatScroll?.dataset.conversationId || '';
+const currentChatUserId = chatScroll?.dataset.currentUserId || '';
+
+if (chatScroll) {
+  chatScroll.scrollTop = chatScroll.scrollHeight;
+}
+
+const appendChatMessage = (msg) => {
+  if (!chatMessagesList || !msg?.id) return;
+  if (chatMessagesList.querySelector(`[data-message-id="${msg.id}"]`)) return;
+  document.querySelector('[data-chat-empty]')?.remove();
+  chatMessagesList.appendChild(buildChatBubbleElement(msg, currentChatUserId));
+  if (chatScroll) {
+    chatScroll.scrollTop = chatScroll.scrollHeight;
+  }
+};
+
+const updateInboxRowPreview = ({ conversationId, preview, isMine, incrementUnread = false, clearUnread = false }) => {
+  if (!inboxList || !conversationId) return;
+  const item = inboxList.querySelector(`[data-inbox-item="${conversationId}"]`);
+  if (!item) return;
+
+  const previewEl = item.querySelector('[data-inbox-preview]');
+  if (previewEl && typeof preview === 'string') {
+    previewEl.textContent = isMine ? `You: ${preview}` : preview;
+  }
+  const timeEl = item.querySelector('.inbox-time');
+  if (timeEl) {
+    timeEl.textContent = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date());
+  }
+
+  const unreadPill = item.querySelector('[data-inbox-unread]');
+  if (unreadPill) {
+    if (clearUnread) {
+      item.classList.remove('is-unread');
+      unreadPill.textContent = '0';
+      unreadPill.hidden = true;
+    } else if (incrementUnread) {
+      const next = (Number(unreadPill.textContent) || 0) + 1;
+      item.classList.add('is-unread');
+      unreadPill.textContent = next > 99 ? '99+' : String(next);
+      unreadPill.hidden = false;
+    }
+  }
+
+  inboxList.prepend(item);
+};
+
+if (chatForm && activeConvId) {
+  const input = chatForm.querySelector('input[name="text"]');
+  const submitBtn = chatForm.querySelector('button[type="submit"]');
+  const errorEl = chatForm.querySelector('.chat-error');
+
+  chatForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const text = input?.value.trim() || '';
+    if (!text) return;
+    if (errorEl) {
+      errorEl.textContent = '';
+      errorEl.hidden = true;
+    }
+    if (submitBtn) submitBtn.disabled = true;
+
+    try {
+      const response = await fetch(chatForm.action, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'X-Requested-With': 'fetch',
+        },
+        body: JSON.stringify({ text }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || 'Could not send message.');
+      }
+      appendChatMessage(data.message);
+      updateInboxRowPreview({
+        conversationId: activeConvId,
+        preview: text.slice(0, 140),
+        isMine: true,
+      });
+      if (input) input.value = '';
+    } catch (error) {
+      if (errorEl) {
+        errorEl.textContent = error.message || 'Could not send message.';
+        errorEl.hidden = false;
+      }
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+      input?.focus();
+    }
+  });
+}
+
+const loadOlderBtn = document.querySelector('[data-load-older-messages]');
+if (loadOlderBtn && activeConvId && chatMessagesList && chatScroll) {
+  loadOlderBtn.addEventListener('click', async () => {
+    const before = loadOlderBtn.dataset.nextBefore;
+    if (!before) return;
+    loadOlderBtn.disabled = true;
+    loadOlderBtn.textContent = 'Loading…';
+
+    try {
+      const response = await fetch(`/messages/${activeConvId}?before=${encodeURIComponent(before)}`, {
+        headers: { Accept: 'application/json', 'X-Requested-With': 'fetch' },
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) return;
+
+      const prevHeight = chatScroll.scrollHeight;
+      const fragment = document.createDocumentFragment();
+      (data.messages || []).forEach((msg) => {
+        if (!chatMessagesList.querySelector(`[data-message-id="${msg.id}"]`)) {
+          fragment.appendChild(buildChatBubbleElement(msg, currentChatUserId));
+        }
+      });
+      chatMessagesList.prepend(fragment);
+      chatScroll.scrollTop = chatScroll.scrollHeight - prevHeight;
+
+      if (data.hasMore && data.nextBefore) {
+        loadOlderBtn.dataset.nextBefore = data.nextBefore;
+        loadOlderBtn.disabled = false;
+        loadOlderBtn.textContent = 'Load older messages';
+      } else {
+        loadOlderBtn.closest('.chat-load-more-wrap')?.remove();
+      }
+    } catch {
+      loadOlderBtn.disabled = false;
+      loadOlderBtn.textContent = 'Load older messages';
+    }
+  });
+}
+
+const hasNavBadges = Boolean(document.querySelector('[data-unread-messages-badge]'));
+if (hasNavBadges && typeof io === 'function') {
+  const socket = io({ withCredentials: true });
+
+  socket.on('connect', () => {
+    if (activeConvId) {
+      socket.emit('conversation:join', activeConvId);
+    }
+  });
+
+  socket.on('message:new', async (msg) => {
+    if (!msg || msg.conversationId !== activeConvId) return;
+    appendChatMessage(msg);
+    const isIncoming = msg.senderId !== currentChatUserId;
+    if (isIncoming && document.visibilityState === 'visible') {
+      try {
+        const res = await fetch(`/messages/${activeConvId}/read`, {
+          method: 'POST',
+          headers: { Accept: 'application/json', 'X-Requested-With': 'fetch' },
+        });
+        if (res.ok) {
+          const counts = await res.json();
+          syncUnreadMessagesBadges(counts.unreadMessageCount);
+          syncUnreadBadges(counts.unreadNotificationCount);
+          updateInboxRowPreview({
+            conversationId: activeConvId,
+            preview: msg.text.slice(0, 140),
+            isMine: false,
+            clearUnread: true,
+          });
+        }
+      } catch {}
+    }
+  });
+
+  socket.on('conversation:read', (payload) => {
+    if (!payload || payload.conversationId !== activeConvId) return;
+    if (payload.readerId !== currentChatUserId && chatMessagesList) {
+      chatMessagesList.querySelectorAll('[data-read-status]').forEach((el) => {
+        el.textContent = ' · Read';
+      });
+    }
+  });
+
+  socket.on('inbox:update', (payload) => {
+    if (!payload) return;
+    if (typeof payload.unreadMessageCount === 'number') {
+      syncUnreadMessagesBadges(payload.unreadMessageCount);
+    }
+    if (typeof payload.unreadNotificationCount === 'number') {
+      syncUnreadBadges(payload.unreadNotificationCount);
+    }
+    if (inboxList) {
+      const existing = inboxList.querySelector(`[data-inbox-item="${payload.conversationId}"]`);
+      if (!existing && payload.otherUser) {
+        document.querySelector('[data-inbox-empty]')?.remove();
+        const li = document.createElement('li');
+        li.className = 'inbox-item is-unread';
+        li.dataset.inboxItem = payload.conversationId;
+
+        const link = document.createElement('a');
+        link.className = 'inbox-link';
+        link.href = `/messages/${payload.conversationId}`;
+
+        const avatar = document.createElement('span');
+        avatar.className = 'avatar avatar-small';
+        if (payload.otherUser.avatar) {
+          const img = document.createElement('img');
+          img.src = payload.otherUser.avatar;
+          img.alt = '';
+          avatar.appendChild(img);
+        } else {
+          avatar.textContent = (payload.otherUser.name || payload.otherUser.username || '?').charAt(0).toUpperCase();
+        }
+
+        const copy = document.createElement('span');
+        copy.className = 'inbox-copy';
+
+        const top = document.createElement('span');
+        top.className = 'inbox-row-top';
+        const strong = document.createElement('strong');
+        strong.textContent = payload.otherUser.name || payload.otherUser.username;
+        const timeEl = document.createElement('time');
+        timeEl.className = 'inbox-time';
+        timeEl.textContent = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date());
+        top.append(strong, timeEl);
+
+        const bottom = document.createElement('span');
+        bottom.className = 'inbox-row-bottom';
+        const previewEl = document.createElement('span');
+        previewEl.className = 'inbox-preview';
+        previewEl.dataset.inboxPreview = '';
+        previewEl.textContent = payload.preview || 'New message';
+        const unreadPill = document.createElement('span');
+        unreadPill.className = 'inbox-unread-pill';
+        unreadPill.dataset.inboxUnread = '';
+        unreadPill.textContent = '1';
+        bottom.append(previewEl, unreadPill);
+
+        copy.append(top, bottom);
+        link.append(avatar, copy);
+        li.appendChild(link);
+        inboxList.prepend(li);
+        return;
+      }
+      const isActive = payload.conversationId === activeConvId;
+      const isMine = currentChatUserId ? payload.senderId === currentChatUserId : false;
+      updateInboxRowPreview({
+        conversationId: payload.conversationId,
+        preview: payload.preview,
+        isMine,
+        incrementUnread: !isActive && !isMine,
+      });
+    }
+  });
+}
+
+document.addEventListener('click', async (event) => {
+  const shareBtn = event.target.closest('[data-share-btn]');
+  if (!shareBtn) return;
+  closeAllPostMenus();
+
+  const rawPath = shareBtn.dataset.shareUrl || '/';
+  const shareUrl = new URL(rawPath, window.location.origin).href;
+  const shareTitle = shareBtn.dataset.shareTitle || 'Frame';
+
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: shareTitle, url: shareUrl });
+      return;
+    } catch (error) {
+      if (error?.name === 'AbortError') return;
+    }
+  }
+
+  try {
+    await navigator.clipboard.writeText(shareUrl);
+    showStatusNotice('Post link copied to clipboard.', 'success');
+  } catch {
+    showStatusNotice(`Share link: ${shareUrl}`, 'success');
+  }
+});
+
+const googleAuthWrap = document.querySelector('[data-google-auth]');
+if (googleAuthWrap) {
+  const clientId = googleAuthWrap.dataset.googleClientId?.trim() || '';
+  const slot = googleAuthWrap.querySelector('[data-google-btn-slot]');
+  const fallbackBtn = googleAuthWrap.querySelector('[data-google-fallback-btn]');
+  const errorEl = googleAuthWrap.querySelector('.google-auth-error');
+
+  const showGoogleError = (message) => {
+    if (!errorEl) return;
+    errorEl.textContent = message;
+    errorEl.hidden = false;
+  };
+
+  fallbackBtn?.addEventListener('click', () => {
+    if (!clientId) {
+      showGoogleError('Continue with Google is not configured yet. Set GOOGLE_CLIENT_ID in .env.');
+      return;
+    }
+    if (window.google?.accounts?.id) {
+      window.google.accounts.id.prompt();
+    } else {
+      showGoogleError('Google Sign-In could not load right now. Please try email sign-in or refresh the page.');
+    }
+  });
+
+  if (clientId && slot) {
+    const handleCredentialResponse = async (response) => {
+      if (errorEl) errorEl.hidden = true;
+      try {
+        const res = await fetch('/auth/google', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'X-Requested-With': 'fetch',
+          },
+          body: JSON.stringify({ credential: response?.credential || '' }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || 'Google sign-in failed.');
+        }
+        window.location.assign(data.redirectUrl || '/');
+      } catch (error) {
+        showGoogleError(error.message || 'Google sign-in failed.');
+      }
+    };
+
+    const initGoogleButton = () => {
+      if (!window.google?.accounts?.id) return false;
+      const isDark = document.documentElement.dataset.resolvedTheme === 'dark';
+      window.google.accounts.id.initialize({
+        client_id: clientId,
+        callback: handleCredentialResponse,
+      });
+      const width = Math.min(360, Math.max(220, Math.round(googleAuthWrap.clientWidth || 320)));
+      window.google.accounts.id.renderButton(slot, {
+        type: 'standard',
+        theme: isDark ? 'filled_black' : 'outline',
+        size: 'large',
+        text: 'continue_with',
+        shape: 'pill',
+        width,
+      });
+      if (fallbackBtn) fallbackBtn.hidden = true;
+      return true;
+    };
+
+    if (!initGoogleButton()) {
+      let attempts = 0;
+      const timer = window.setInterval(() => {
+        attempts += 1;
+        if (initGoogleButton() || attempts >= 25) {
+          window.clearInterval(timer);
+          if (!slot.hasChildNodes() && fallbackBtn) {
+            fallbackBtn.hidden = false;
+          }
+        }
+      }, 200);
+    }
+  }
 }

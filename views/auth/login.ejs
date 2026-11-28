@@ -9,9 +9,9 @@
     <form class="form-stack" action="/login" method="post">
       <label>Email address<input type="email" name="email" autocomplete="email" required placeholder="you@example.com"></label>
       <label>Password<input type="password" name="password" autocomplete="current-password" required placeholder="Your password"></label>
-      <div class="auth-forgot"><a href="/forgot-password">Forgot password?</a></div>
       <button class="button button-dark button-full" type="submit">Sign in <span>↗</span></button>
     </form>
+    <%- include('../partials/google-auth') %>
     <p class="auth-switch">New to Frame? <a href="/register">Make an account</a></p>
   </section>
   <div class="auth-note">A quieter corner of the internet.</div>

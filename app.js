@@ -8,25 +8,36 @@ import methodOverride from 'method-override';
 import flash from './middleware/flash.js';
 import { isImageKitError } from './config/imagekit.js';
 import Notification from './models/Notification.js';
+import Message from './models/Message.js';
 import authRoutes from './routes/authRoutes.js';
 import feedRoutes from './routes/feedRoutes.js';
 import profileRoutes from './routes/profileRoutes.js';
 import postRoutes from './routes/postRoutes.js';
+import messageRoutes from './routes/messageRoutes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+app.set('trust proxy', 1);
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
 app.locals.formatDate = (date) => new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(date);
+
+app.get('/healthz', (req, res) => {
+  const dbReady = mongoose.connection.readyState === 1;
+  res.status(dbReady ? 200 : 503).json({
+    ok: dbReady,
+    db: dbReady ? 'connected' : 'disconnected',
+  });
+});
 
 app.use(express.json({ limit: '20kb' }));
 app.use(express.urlencoded({ extended: true, limit: '20kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 app.use(methodOverride('_method'));
-app.use(session({
+const sessionMiddleware = session({
   name: 'frame.sid',
   secret: process.env.SESSION_SECRET || 'development-only-change-me',
   resave: false,
@@ -35,7 +46,10 @@ app.use(session({
     ? MongoStore.create({ client: mongoose.connection.getClient() })
     : (process.env.MONGODB_URI ? MongoStore.create({ mongoUrl: process.env.MONGODB_URI }) : undefined),
   cookie: { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: 7 * 24 * 60 * 60 * 1000 }
-}));
+});
+
+app.set('sessionMiddleware', sessionMiddleware);
+app.use(sessionMiddleware);
 app.use(flash);
 
 app.use(async (req, res, next) => {
@@ -43,9 +57,17 @@ app.use(async (req, res, next) => {
     res.locals.currentUser = req.session.user || null;
     res.locals.notice = req.session.notice || null;
     delete req.session.notice;
-    res.locals.unreadNotificationCount = req.session.user
-      ? await Notification.countDocuments({ recipient: req.session.user.id, read: false })
-      : 0;
+    if (req.session.user) {
+      const [unreadNotifications, unreadMessages] = await Promise.all([
+        Notification.countDocuments({ recipient: req.session.user.id, read: false }),
+        Message.countDocuments({ recipient: req.session.user.id, readBy: { $ne: req.session.user.id } }),
+      ]);
+      res.locals.unreadNotificationCount = unreadNotifications;
+      res.locals.unreadMessageCount = unreadMessages;
+    } else {
+      res.locals.unreadNotificationCount = 0;
+      res.locals.unreadMessageCount = 0;
+    }
     next();
   } catch (error) {
     next(error);
@@ -56,6 +78,7 @@ app.use('/', authRoutes);
 app.use('/', feedRoutes);
 app.use('/', profileRoutes);
 app.use('/posts', postRoutes);
+app.use('/messages', messageRoutes);
 
 const getUploadErrorMessage = (error) => {
   if (error.code === 'LIMIT_FILE_SIZE') {
@@ -82,7 +105,7 @@ app.use((error, req, res, next) => {
     req.session.notice = {
       type: 'error',
       text: isImageKitError(error)
-        ? 'We could not upload your image right now. Please check your ImageKit configuration and try again.'
+        ? 'We could not upload your media right now. Please check your ImageKit configuration and try again.'
         : getUploadErrorMessage(error),
     };
     return res.redirect(req.get('referer') || '/');

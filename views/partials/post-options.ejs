@@ -1,4 +1,5 @@
-<% if (currentUser && post.author.id === currentUser.id) { %>
+<% const isOwner = Boolean(currentUser && post.author?.id === currentUser.id); %>
+<% if (currentUser) { %>
   <div class="post-options-menu" data-post-menu>
     <button
       class="post-options-btn"
@@ -14,15 +15,30 @@
       </svg>
     </button>
     <div id="post-menu-<%= post.id %>" class="post-options-dropdown" role="menu" aria-label="<%= post.isVideo ? 'Reel actions' : 'Post actions' %>" hidden>
-      <a class="profile-menu-item" href="/posts/<%= post.id %>/edit" role="menuitem">Edit <%= post.isVideo ? 'reel' : 'post' %></a>
-      <button
-        class="profile-menu-item profile-menu-logout"
-        type="button"
-        role="menuitem"
-        data-post-delete-trigger
-        data-post-id="<%= post.id %>"
-        data-media-type="<%= post.isVideo ? 'video' : 'image' %>"
-      >Delete <%= post.isVideo ? 'reel' : 'post' %></button>
+      <% if (isOwner) { %>
+        <a class="profile-menu-item" href="/posts/<%= post.id %>/edit" role="menuitem">Edit <%= post.isVideo ? 'reel' : 'post' %></a>
+        <button
+          class="profile-menu-item profile-menu-logout"
+          type="button"
+          role="menuitem"
+          data-post-delete-trigger
+          data-post-id="<%= post.id %>"
+          data-media-type="<%= post.isVideo ? 'video' : 'image' %>"
+        >Delete <%= post.isVideo ? 'reel' : 'post' %></button>
+      <% } else if (post.author?.username) { %>
+        <a class="profile-menu-item" href="/users/<%= post.author.username %>" role="menuitem">View profile</a>
+        <form class="profile-menu-form" action="/messages/with/<%= post.author.username %>" method="post">
+          <button class="profile-menu-item" type="submit" role="menuitem">Message @<%= post.author.username %></button>
+        </form>
+        <button
+          class="profile-menu-item"
+          type="button"
+          role="menuitem"
+          data-share-btn
+          data-share-url="/posts/<%= post.id %>"
+          data-share-title="<%= post.isVideo ? 'Reel' : 'Post' %> by @<%= post.author.username %>"
+        >Copy link</button>
+      <% } %>
     </div>
   </div>
 <% } %>

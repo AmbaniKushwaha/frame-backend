@@ -16,11 +16,16 @@ const notificationSchema = new mongoose.Schema(
     post: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Post",
-      required: true,
+      default: null,
+    },
+    conversation: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Conversation",
+      default: null,
     },
     type: {
       type: String,
-      enum: ["like", "comment"],
+      enum: ["like", "comment", "follow", "message"],
       required: true,
     },
     commentId: {

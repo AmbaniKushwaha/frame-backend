@@ -4,19 +4,27 @@
   <a class="back-link" href="/notifications">← Back to notifications</a>
   <article class="post-card" data-post-card="<%= post.id %>">
     <div class="post-top">
-      <a class="person-link" href="/users/<%= post.author.username %>">
+      <a class="person-link post-author-group" href="/users/<%= post.author.username %>">
         <span class="avatar"><% if (post.author.avatar) { %><img src="<%= post.author.avatar %>" alt=""><% } else { %><%= post.author.name.charAt(0).toUpperCase() %><% } %></span>
-        <span><strong><%= post.author.name %></strong><small>@<%= post.author.username %></small></span>
+        <span class="author-meta-stack">
+          <span class="author-title-line">
+            <strong><%= post.author.username %></strong>
+            <span class="post-time-dot" aria-hidden="true">·</span>
+            <time><%= formatDate(post.createdAt) %></time>
+          </span>
+          <small><%= post.author.name %></small>
+        </span>
       </a>
-      <div class="post-meta">
-        <time><%= formatDate(post.createdAt) %></time>
+      <div class="post-top-actions">
+        <%- include('../partials/post-author-actions', { post }) %>
         <%- include('../partials/post-options', { post }) %>
       </div>
     </div>
     <% const photos = post.photos; %>
     <% if (post.isVideo) { %>
       <div class="post-video-wrap">
-        <video class="post-video" src="<%= post.video %>" controls playsinline preload="metadata" data-feed-video aria-label="<%= post.caption || `Video by ${post.author.name}` %>"></video>
+        <video class="post-video" src="<%= post.video %>" controls playsinline muted preload="metadata" data-feed-video aria-label="<%= post.caption || `Video by ${post.author.name}` %>"></video>
+        <%- include('../partials/video-mute-btn') %>
       </div>
     <% } else if (photos.length === 1) { %>
       <a class="post-image-wrap" href="/users/<%= post.author.username %>"><img class="post-image" src="<%= photos[0] %>" alt="<%= post.caption || `Photo by ${post.author.name}` %>" loading="lazy"></a>

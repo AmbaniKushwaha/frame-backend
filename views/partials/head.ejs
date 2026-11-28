@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="<%= locals.currentUser?.theme || 'dark' %>">
+<html lang="en" data-theme="<%= locals.currentUser?.theme || 'dark' %>" data-has-user="<%= locals.currentUser ? 'true' : 'false' %>">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -7,7 +7,7 @@
   <script>
     (() => {
       const root = document.documentElement;
-      const hasUser = <%= locals.currentUser ? 'true' : 'false' %>;
+      const hasUser = root.dataset.hasUser === 'true';
       let pref = root.dataset.theme || 'dark';
       try {
         if (hasUser) {

@@ -61,6 +61,7 @@ const postSchema = new mongoose.Schema(
     videoFileId: { type: String, default: "" },
     videoDuration: { type: Number, default: 0, max: 90 },
     caption: { type: String, trim: true, maxlength: 500, default: "" },
+    submissionId: { type: String, default: undefined },
     likes: {
       type: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
       default: [],
@@ -72,6 +73,8 @@ const postSchema = new mongoose.Schema(
   },
   { timestamps: true },
 );
+
+postSchema.index({ author: 1, submissionId: 1 }, { unique: true, sparse: true });
 
 postSchema.pre("validate", function (next) {
   if (this.mediaType === "video") {

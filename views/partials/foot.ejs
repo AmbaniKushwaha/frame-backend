@@ -9,6 +9,16 @@
       <ul class="likes-list"></ul>
     </div>
   </div>
+  <div id="follow-list-modal" class="likes-modal" role="dialog" aria-modal="true" aria-labelledby="follow-modal-title" hidden>
+    <div class="viewer-backdrop" data-follow-close></div>
+    <div class="likes-dialog">
+      <div class="likes-dialog-head">
+        <h2 id="follow-modal-title">Followers</h2>
+        <button class="likes-close-btn" type="button" data-follow-close aria-label="Close user list">×</button>
+      </div>
+      <ul class="likes-list follow-users-list"></ul>
+    </div>
+  </div>
   <div id="delete-confirm-modal" class="likes-modal delete-modal" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title" hidden>
     <div class="viewer-backdrop" data-delete-close></div>
     <div class="likes-dialog delete-dialog">
@@ -26,6 +36,9 @@
       </div>
     </div>
   </div>
+<% } %>
+<% if (locals.currentUser) { %>
+<script src="/socket.io/socket.io.js" defer></script>
 <% } %>
 <script src="/js/main.js" defer></script>
 </body>

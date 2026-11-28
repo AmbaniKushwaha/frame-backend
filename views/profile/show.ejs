@@ -22,9 +22,29 @@
           <% } %>
         </div>
         <p class="profile-fullname"><%= user.name %></p>
+        <%
+          const safeFollowers = typeof followersList !== 'undefined' ? followersList : [];
+          const safeFollowing = typeof followingList !== 'undefined' ? followingList : [];
+          const followingState = typeof isFollowing !== 'undefined' ? Boolean(isFollowing) : false;
+        %>
         <div class="profile-stats">
-          <span><strong><%= posts.length %></strong> <%= posts.length === 1 ? 'post' : 'posts' %></span>
-          <span>Joined <%= formatDate(user.createdAt) %></span>
+          <span class="profile-stat-item"><strong><%= posts.length %></strong> <%= posts.length === 1 ? 'post' : 'posts' %></span>
+          <button
+            class="profile-stat-item profile-stat-btn"
+            type="button"
+            data-follow-list-trigger
+            data-list-kind="followers"
+            data-username="<%= user.username %>"
+            data-users="<%= JSON.stringify(safeFollowers) %>"
+          ><strong data-followers-count><%= safeFollowers.length %></strong> <span data-followers-label><%= safeFollowers.length === 1 ? 'follower' : 'followers' %></span></button>
+          <button
+            class="profile-stat-item profile-stat-btn"
+            type="button"
+            data-follow-list-trigger
+            data-list-kind="following"
+            data-username="<%= user.username %>"
+            data-users="<%= JSON.stringify(safeFollowing) %>"
+          ><strong data-following-count><%= safeFollowing.length %></strong> <span>following</span></button>
         </div>
         <% if (user.bio) { %><p class="profile-bio"><%= user.bio %></p><% } %>
       </div>
@@ -32,6 +52,19 @@
     <% if (isOwnProfile) { %>
       <div class="profile-actions">
         <a class="profile-action-btn" href="/profile/edit">Edit profile</a>
+      </div>
+    <% } else if (currentUser) { %>
+      <div class="profile-actions">
+        <form class="profile-follow-form" action="/users/<%= user.username %>/follow" method="post" data-follow-form data-username="<%= user.username %>">
+          <button
+            class="profile-action-btn profile-follow-btn <%= followingState ? 'is-following' : 'is-follow' %>"
+            type="submit"
+            aria-pressed="<%= followingState ? 'true' : 'false' %>"
+          ><%= followingState ? 'Following' : 'Follow' %></button>
+        </form>
+        <form class="profile-msg-form" action="/messages/with/<%= user.username %>" method="post">
+          <button class="profile-action-btn profile-msg-btn" type="submit">Message</button>
+        </form>
       </div>
     <% } %>
   </section>

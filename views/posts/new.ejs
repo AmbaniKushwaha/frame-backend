@@ -6,6 +6,7 @@
   <% if (notice) { %><div class="notice notice-<%= notice.type %>" role="status"><%= notice.text %></div><% } %>
   <% const mode = locals.initialMode === 'video' ? 'video' : 'image'; %>
   <form class="editor-card" action="/posts" method="post" enctype="multipart/form-data" data-post-form data-initial-mode="<%= mode %>">
+    <input type="hidden" name="submissionToken" value="<%= typeof submissionToken !== 'undefined' ? submissionToken : '' %>">
     <div class="media-mode-switch" role="tablist" aria-label="Post media type">
       <button class="media-mode-btn <%= mode === 'image' ? 'is-active' : '' %>" type="button" role="tab" aria-selected="<%= mode === 'image' ? 'true' : 'false' %>" data-media-tab="image">Photos</button>
       <button class="media-mode-btn <%= mode === 'video' ? 'is-active' : '' %>" type="button" role="tab" aria-selected="<%= mode === 'video' ? 'true' : 'false' %>" data-media-tab="video">Short video</button>

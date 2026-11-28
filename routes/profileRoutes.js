@@ -152,7 +152,9 @@ router.get('/notifications', requireAuth, async (req, res, next) => {
       .populate('actor', 'name username avatar')
       .populate('post', 'mediaType image images video caption');
 
-    const notifications = rawNotifications.filter((item) => item.actor && item.post);
+    const notifications = rawNotifications.filter(
+      (item) => item.actor && (item.type === 'follow' || item.type === 'message' || item.post),
+    );
     res.render('profile/notifications', { title: 'Notifications', notifications });
   } catch (error) {
     next(error);
@@ -201,16 +203,151 @@ router.post('/notifications/:id/read', requireAuth, async (req, res, next) => {
   }
 });
 
+const wantsJson = (req) =>
+  req.headers['x-requested-with'] === 'fetch' ||
+  req.accepts(['html', 'json']) === 'json';
+
+const serializeFollowUsers = (users = []) => {
+  const seen = new Set();
+  const result = [];
+  for (const item of users) {
+    if (!item || typeof item !== 'object' || !item.username) continue;
+    const id = item.id || item._id?.toString() || '';
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    result.push({
+      id,
+      name: item.name,
+      username: item.username,
+      avatar: item.avatar || '',
+    });
+  }
+  return result;
+};
+
+router.post('/users/:username/follow', requireAuth, async (req, res, next) => {
+  try {
+    const actorId = req.session.user.id;
+    const targetUser = await User.findOne({ username: req.params.username.toLowerCase() });
+    if (!targetUser) {
+      return wantsJson(req)
+        ? res.status(404).json({ error: 'Profile not found.' })
+        : res.status(404).render('error', { title: 'Profile not found', message: 'We couldn’t find that person.' });
+    }
+
+    if (targetUser._id.toString() === actorId) {
+      if (wantsJson(req)) {
+        return res.status(400).json({ error: 'You cannot follow your own account.' });
+      }
+      req.flash('error', 'You cannot follow your own account.');
+      return res.redirect(`/users/${targetUser.username}`);
+    }
+
+    const actorUser = await User.findById(actorId);
+    if (!actorUser) {
+      return wantsJson(req)
+        ? res.status(404).json({ error: 'Account not found.' })
+        : res.status(404).render('error', { title: 'Account not found', message: 'We couldn’t find your account.' });
+    }
+
+    const alreadyFollowing = (targetUser.followers || []).some(
+      (id) => id.toString() === actorId,
+    );
+
+    if (alreadyFollowing) {
+      await Promise.all([
+        User.updateOne({ _id: targetUser._id }, { $pull: { followers: actorId } }),
+        User.updateOne({ _id: actorId }, { $pull: { following: targetUser._id } }),
+      ]);
+      await Notification.deleteOne({
+        recipient: targetUser._id,
+        actor: actorId,
+        type: 'follow',
+      });
+    } else {
+      await Promise.all([
+        User.updateOne({ _id: targetUser._id }, { $addToSet: { followers: actorId } }),
+        User.updateOne({ _id: actorId }, { $addToSet: { following: targetUser._id } }),
+      ]);
+      await Notification.findOneAndUpdate(
+        { recipient: targetUser._id, actor: actorId, type: 'follow' },
+        { post: null, commentId: null, commentText: '', read: false },
+        { upsert: true, new: true, setDefaultsOnInsert: true },
+      );
+    }
+
+    const refreshed = await User.findById(targetUser._id)
+      .populate('followers', 'name username avatar')
+      .populate('following', 'name username avatar');
+    const followers = serializeFollowUsers(refreshed?.followers || []);
+    const followingList = serializeFollowUsers(refreshed?.following || []);
+
+    if (wantsJson(req)) {
+      return res.json({
+        following: !alreadyFollowing,
+        followersCount: followers.length,
+        followingCount: followingList.length,
+        followers,
+      });
+    }
+
+    req.flash('success', !alreadyFollowing ? `You are now following @${targetUser.username}.` : `Unfollowed @${targetUser.username}.`);
+    res.redirect(`/users/${targetUser.username}`);
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/users/:username/followers', requireAuth, async (req, res, next) => {
+  try {
+    const user = await User.findOne({ username: req.params.username.toLowerCase() })
+      .populate('followers', 'name username avatar');
+    if (!user) return res.status(404).json({ error: 'Profile not found.' });
+    const users = serializeFollowUsers(user.followers);
+    res.json({ users, count: users.length });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.get('/users/:username/following', requireAuth, async (req, res, next) => {
+  try {
+    const user = await User.findOne({ username: req.params.username.toLowerCase() })
+      .populate('following', 'name username avatar');
+    if (!user) return res.status(404).json({ error: 'Profile not found.' });
+    const users = serializeFollowUsers(user.following);
+    res.json({ users, count: users.length });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.get('/users/:username', requireAuth, async (req, res, next) => {
   try {
-    const user = await User.findOne({ username: req.params.username.toLowerCase() });
+    const user = await User.findOne({ username: req.params.username.toLowerCase() })
+      .populate('followers', 'name username avatar')
+      .populate('following', 'name username avatar');
     if (!user) return res.status(404).render('error', { title: 'Profile not found', message: 'We couldn’t find that person. Try another username.' });
     const posts = await Post.find({ author: user._id })
       .sort({ createdAt: -1 })
       .populate('likes', 'name username avatar')
       .populate('comments.author', 'name username avatar');
     const totalPhotos = posts.reduce((sum, post) => sum + post.photos.length, 0);
-    res.render('profile/show', { title: `${user.name} on Frame`, user, posts, totalPhotos, isOwnProfile: user.id === req.session.user.id });
+    const followersList = serializeFollowUsers(user.followers);
+    const followingList = serializeFollowUsers(user.following);
+    const isOwnProfile = user.id === req.session.user.id;
+    const isFollowing = !isOwnProfile && followersList.some((item) => item.id === req.session.user.id);
+
+    res.render('profile/show', {
+      title: `${user.name} on Frame`,
+      user,
+      posts,
+      totalPhotos,
+      followersList,
+      followingList,
+      isOwnProfile,
+      isFollowing,
+    });
   } catch (error) { next(error); }
 });
 export default router;

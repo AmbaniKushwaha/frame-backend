@@ -25,7 +25,9 @@
   <% } else { %>
     <ul class="people-card notification-list">
       <% notifications.forEach((item) => { %>
-        <% const postThumb = item.post.mediaType === 'video' ? item.post.video : (item.post.images?.[0] || item.post.image); %>
+        <% const isFollow = item.type === 'follow'; %>
+        <% const isMessage = item.type === 'message'; %>
+        <% const postThumb = !isFollow && !isMessage && item.post ? (item.post.mediaType === 'video' ? item.post.video : (item.post.images?.[0] || item.post.image)) : ''; %>
         <li class="notification-item <%= item.read ? '' : 'is-unread' %>" data-notification-item="<%= item._id %>">
           <a class="avatar avatar-small" href="/users/<%= item.actor.username %>" aria-label="<%= item.actor.name %>">
             <% if (item.actor.avatar) { %><img src="<%= item.actor.avatar %>" alt=""><% } else { %><%= item.actor.name.charAt(0).toUpperCase() %><% } %>
@@ -33,7 +35,11 @@
           <div class="notification-body">
             <p class="notification-text">
               <a class="notification-actor" href="/users/<%= item.actor.username %>"><strong><%= item.actor.name %></strong> <small>@<%= item.actor.username %></small></a>
-              <% if (item.type === 'like') { %>
+              <% if (isFollow) { %>
+                started following you.
+              <% } else if (isMessage) { %>
+                sent you a message<% if (item.commentText) { %>: “<%= item.commentText %>”<% } %>.
+              <% } else if (item.type === 'like') { %>
                 liked your <%= item.post.mediaType === 'video' ? 'reel' : 'post' %>.
               <% } else { %>
                 commented on your <%= item.post.mediaType === 'video' ? 'reel' : 'post' %><% if (item.commentText) { %>: “<%= item.commentText %>”<% } %>.
@@ -41,7 +47,13 @@
             </p>
             <div class="notification-meta">
               <time><%= formatDate(item.createdAt) %></time>
-              <a class="notification-post-link" href="/posts/<%= item.post._id || item.post.id %>">View post ↗</a>
+              <% if (isFollow) { %>
+                <a class="notification-post-link" href="/users/<%= item.actor.username %>">View profile ↗</a>
+              <% } else if (isMessage) { %>
+                <a class="notification-post-link" href="/messages/<%= item.conversation || '' %>">Open chat ↗</a>
+              <% } else { %>
+                <a class="notification-post-link" href="/posts/<%= item.post._id || item.post.id %>">View post ↗</a>
+              <% } %>
               <% if (!item.read) { %>
                 <form class="action-inline-form" action="/notifications/<%= item._id %>/read" method="post" data-notification-read data-notification-id="<%= item._id %>">
                   <button class="notification-read-btn" type="submit">Mark read</button>
@@ -49,13 +61,15 @@
               <% } %>
             </div>
           </div>
-          <a class="notification-thumb" href="/posts/<%= item.post._id || item.post.id %>" aria-label="Open post">
-            <% if (item.post.mediaType === 'video') { %>
-              <video src="<%= postThumb %>#t=0.1" muted playsinline preload="metadata" aria-hidden="true"></video>
-            <% } else { %>
-              <img src="<%= postThumb %>" alt="" loading="lazy">
-            <% } %>
-          </a>
+          <% if (!isFollow && !isMessage && item.post) { %>
+            <a class="notification-thumb" href="/posts/<%= item.post._id || item.post.id %>" aria-label="Open post">
+              <% if (item.post.mediaType === 'video') { %>
+                <video src="<%= postThumb %>#t=0.1" muted playsinline preload="metadata" aria-hidden="true"></video>
+              <% } else { %>
+                <img src="<%= postThumb %>" alt="" loading="lazy">
+              <% } %>
+            </a>
+          <% } %>
         </li>
       <% }) %>
     </ul>

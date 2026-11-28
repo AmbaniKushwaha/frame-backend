@@ -2,13 +2,46 @@ import crypto from "node:crypto";
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import User from "../models/User.js";
-import { sendPasswordResetEmail } from "../config/mailer.js";
+import { getGoogleClientId, verifyGoogleIdToken } from "../config/googleAuth.js";
 
 const router = Router();
-const RESET_TOKEN_TTL_MS = 30 * 60 * 1000;
 
-const hashResetToken = (token) =>
-  crypto.createHash("sha256").update(token).digest("hex");
+const wantsJson = (req) =>
+  req.headers["x-requested-with"] === "fetch" ||
+  req.accepts(["html", "json"]) === "json";
+
+const generateUniqueUsername = async (googleProfile) => {
+  const emailLocal = (googleProfile.email || "").split("@")[0] || "";
+  const baseRaw = (emailLocal || googleProfile.name || "frameuser")
+    .toLowerCase()
+    .replace(/[^a-z0-9_.]/g, "");
+  let base = baseRaw.replace(/^\.+|\.+$/g, "").slice(0, 18);
+  if (base.length < 3) {
+    base = `${base}user`.slice(0, 18);
+  }
+
+  if (!(await User.exists({ username: base }))) {
+    return base;
+  }
+
+  for (let i = 1; i <= 50; i += 1) {
+    const suffix = String(i);
+    const candidate = `${base.slice(0, 24 - suffix.length)}${suffix}`;
+    if (!(await User.exists({ username: candidate }))) {
+      return candidate;
+    }
+  }
+
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const suffix = `_${crypto.randomBytes(2).toString("hex")}`;
+    const candidate = `${base.slice(0, 24 - suffix.length)}${suffix}`;
+    if (!(await User.exists({ username: candidate }))) {
+      return candidate;
+    }
+  }
+
+  return `user_${crypto.randomBytes(4).toString("hex")}`;
+};
 
 const buildSessionUser = (user) => ({
   id: user.id,
@@ -18,17 +51,13 @@ const buildSessionUser = (user) => ({
   theme: user.theme || "dark",
 });
 
-const findValidResetUser = (token) => {
-  if (!token || typeof token !== "string") return Promise.resolve(null);
-  return User.findOne({
-    resetPasswordTokenHash: hashResetToken(token),
-    resetPasswordExpiresAt: { $gt: new Date() },
+router.get("/register", (req, res) => {
+  if (req.session.user) return res.redirect("/");
+  res.render("auth/register", {
+    title: "Create your account",
+    googleClientId: getGoogleClientId(),
   });
-};
-
-router.get("/register", (req, res) =>
-  res.render("auth/register", { title: "Create your account" }),
-);
+});
 router.post("/register", async (req, res, next) => {
   try {
     const { name, username, email, password } = req.body;
@@ -72,9 +101,13 @@ router.post("/register", async (req, res, next) => {
   }
 });
 
-router.get("/login", (req, res) =>
-  res.render("auth/login", { title: "Welcome back" }),
-);
+router.get("/login", (req, res) => {
+  if (req.session.user) return res.redirect("/");
+  res.render("auth/login", {
+    title: "Welcome back",
+    googleClientId: getGoogleClientId(),
+  });
+});
 router.post("/login", async (req, res, next) => {
   try {
     const user = await User.findOne({
@@ -82,6 +115,7 @@ router.post("/login", async (req, res, next) => {
     });
     if (
       !user ||
+      !user.passwordHash ||
       !(await bcrypt.compare(req.body.password || "", user.passwordHash))
     ) {
       req.flash("error", "Email or password wasn’t recognised.");
@@ -101,101 +135,65 @@ router.post("/login", async (req, res, next) => {
   }
 });
 
-router.get("/forgot-password", (req, res) =>
-  res.render("auth/forgot-password", { title: "Reset password" }),
-);
-
-router.post("/forgot-password", async (req, res, next) => {
+router.post("/auth/google", async (req, res, next) => {
   try {
-    const email = req.body.email?.trim().toLowerCase();
-    if (!email) {
-      req.flash("error", "Please enter your email address.");
-      return res.redirect("/forgot-password");
-    }
+    const idToken = req.body?.credential || req.body?.idToken || "";
+    const googleProfile = await verifyGoogleIdToken(idToken);
 
-    const user = await User.findOne({ email });
-    if (user) {
-      const rawToken = crypto.randomBytes(32).toString("hex");
-      user.resetPasswordTokenHash = hashResetToken(rawToken);
-      user.resetPasswordExpiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
-      await user.save();
+    let user = await User.findOne({ googleId: googleProfile.googleId });
+    let isNewAccount = false;
 
-      const baseUrl =
-        process.env.APP_URL?.trim().replace(/\/+$/, "") ||
-        `${req.protocol}://${req.get("host")}`;
-      const resetUrl = `${baseUrl}/reset-password/${rawToken}`;
-
-      try {
-        await sendPasswordResetEmail({
-          to: user.email,
-          name: user.name,
-          resetUrl,
+    if (!user) {
+      const existingByEmail = await User.findOne({ email: googleProfile.email });
+      if (existingByEmail) {
+        if (existingByEmail.googleId && existingByEmail.googleId !== googleProfile.googleId) {
+          const message = "This email is already associated with another Google account.";
+          if (wantsJson(req)) return res.status(409).json({ error: message });
+          req.flash("error", message);
+          return res.redirect("/login");
+        }
+        if (!existingByEmail.googleId) {
+          const message = "An account with this email already exists using a password. Please sign in with your email and password.";
+          if (wantsJson(req)) return res.status(409).json({ error: message });
+          req.flash("error", message);
+          return res.redirect("/login");
+        }
+        user = existingByEmail;
+      } else {
+        const username = await generateUniqueUsername(googleProfile);
+        user = await User.create({
+          name: googleProfile.name,
+          username,
+          email: googleProfile.email,
+          passwordHash: "",
+          googleId: googleProfile.googleId,
+          authProvider: "google",
+          avatar: googleProfile.picture || "",
         });
-      } catch (mailError) {
-        console.error("Failed to send password reset email:", mailError.message);
+        isNewAccount = true;
       }
     }
 
-    req.flash(
-      "success",
-      "If an account exists for that email address, we’ve sent a password reset link.",
-    );
-    res.redirect("/forgot-password");
-  } catch (error) {
-    next(error);
-  }
-});
+    req.session.regenerate((error) => {
+      if (error) return next(error);
+      req.session.user = buildSessionUser(user);
+      const noticeText = isNewAccount
+        ? "Welcome to Frame. Your space is ready."
+        : `Good to see you, ${user.name.split(" ")[0]}.`;
+      req.session.notice = { type: "success", text: noticeText };
 
-router.get("/reset-password/:token", async (req, res, next) => {
-  try {
-    const user = await findValidResetUser(req.params.token);
-    if (!user) {
-      req.flash(
-        "error",
-        "That reset link is invalid or has expired. Please request a new one.",
-      );
-      return res.redirect("/forgot-password");
-    }
-    res.render("auth/reset-password", {
-      title: "Choose a new password",
-      token: req.params.token,
+      if (wantsJson(req)) {
+        return res.json({ redirectUrl: "/" });
+      }
+      res.redirect("/");
     });
   } catch (error) {
-    next(error);
-  }
-});
-
-router.post("/reset-password/:token", async (req, res, next) => {
-  try {
-    const user = await findValidResetUser(req.params.token);
-    if (!user) {
-      req.flash(
-        "error",
-        "That reset link is invalid or has expired. Please request a new one.",
-      );
-      return res.redirect("/forgot-password");
+    const message = error?.message || "Could not sign in with Google.";
+    if (wantsJson(req)) {
+      return res.status(401).json({ error: message });
     }
-
-    const { password = "", confirmPassword = "" } = req.body;
-    const resetPath = `/reset-password/${encodeURIComponent(req.params.token)}`;
-    if (password.length < 8) {
-      req.flash("error", "Your password needs at least 8 characters.");
-      return res.redirect(resetPath);
-    }
-    if (password !== confirmPassword) {
-      req.flash("error", "Passwords do not match.");
-      return res.redirect(resetPath);
-    }
-
-    user.passwordHash = await bcrypt.hash(password, 12);
-    user.resetPasswordTokenHash = "";
-    user.resetPasswordExpiresAt = null;
-    await user.save();
-
-    req.flash("success", "Your password has been reset. You can sign in now.");
-    res.redirect("/login");
-  } catch (error) {
-    next(error);
+    req.flash("error", message);
+    return res.redirect("/login");
   }
 });
 

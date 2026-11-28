@@ -5,6 +5,9 @@
   "type": "module",
   "description": "A modern photo-sharing app built with Express, MongoDB, EJS, and Multer.",
   "main": "server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "start": "node server.js",
     "dev": "nodemon server.js"
@@ -17,10 +20,11 @@
     "ejs": "^3.1.10",
     "express": "^4.21.2",
     "express-session": "^1.18.1",
+    "google-auth-library": "^11.3.4",
     "method-override": "^3.0.0",
     "mongoose": "^8.9.5",
     "multer": "^2.5.0",
-    "nodemailer": "^10.6.1"
+    "socket.io": "^4.8.4"
   },
   "devDependencies": {
     "nodemon": "^3.1.9"

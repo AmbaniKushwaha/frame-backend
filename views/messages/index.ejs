@@ -1,0 +1,124 @@
+<%- include('../partials/head', { title }) %>
+<%- include('../partials/nav') %>
+<main class="page-wrap messages-page <%= activeConversation ? 'is-thread-open' : '' %>">
+  <section class="messages-shell">
+    <aside class="messages-sidebar" aria-label="Conversations">
+      <div class="messages-sidebar-head">
+        <div>
+          <div class="eyebrow">DIRECT MESSAGES</div>
+          <h1>Messages<span class="heading-dot">.</span></h1>
+        </div>
+      </div>
+      <% if (!conversations.length) { %>
+        <div class="messages-empty-list" data-inbox-empty>
+          <p class="muted">No conversations yet.</p>
+          <p class="small-copy muted">Start a conversation from any person’s profile or feed post.</p>
+        </div>
+      <% } %>
+      <ul class="inbox-list" data-inbox-list>
+        <% conversations.forEach((conv) => { %>
+          <li class="inbox-item <%= activeConversation && activeConversation.id === conv.id ? 'is-active' : '' %> <%= conv.unreadCount ? 'is-unread' : '' %>" data-inbox-item="<%= conv.id %>">
+            <a class="inbox-link" href="/messages/<%= conv.id %>">
+              <span class="avatar avatar-small">
+                <% if (conv.otherUser.avatar) { %>
+                  <img src="<%= conv.otherUser.avatar %>" alt="">
+                <% } else { %>
+                  <%= conv.otherUser.name.charAt(0).toUpperCase() %>
+                <% } %>
+              </span>
+              <span class="inbox-copy">
+                <span class="inbox-row-top">
+                  <strong><%= conv.otherUser.name %></strong>
+                  <time class="inbox-time"><%= conv.lastMessageAt ? formatDate(new Date(conv.lastMessageAt)) : '' %></time>
+                </span>
+                <span class="inbox-row-bottom">
+                  <span class="inbox-preview" data-inbox-preview>
+                    <% if (conv.lastMessageText) { %>
+                      <%= conv.lastMessageFromMe ? `You: ${conv.lastMessageText}` : conv.lastMessageText %>
+                    <% } else { %>
+                      Start chatting
+                    <% } %>
+                  </span>
+                  <span class="inbox-unread-pill" data-inbox-unread <%= conv.unreadCount ? '' : 'hidden' %>><%= conv.unreadCount > 99 ? '99+' : conv.unreadCount %></span>
+                </span>
+              </span>
+            </a>
+          </li>
+        <% }) %>
+      </ul>
+    </aside>
+    <section class="messages-thread" aria-label="Chat thread">
+      <% if (!activeConversation) { %>
+        <div class="empty-card messages-placeholder">
+          <div class="empty-art">✉</div>
+          <h2>Your inbox</h2>
+          <p>Select a conversation on the left, or open any profile or feed post to send a direct message.</p>
+          <a class="button button-outline" href="/search">Find people</a>
+        </div>
+      <% } else { %>
+        <div class="chat-header">
+          <a class="chat-back-link" href="/messages" aria-label="Back to inbox">← Inbox</a>
+          <a class="person-link chat-person" href="/users/<%= activeConversation.otherUser.username %>">
+            <span class="avatar avatar-small">
+              <% if (activeConversation.otherUser.avatar) { %>
+                <img src="<%= activeConversation.otherUser.avatar %>" alt="">
+              <% } else { %>
+                <%= activeConversation.otherUser.name.charAt(0).toUpperCase() %>
+              <% } %>
+            </span>
+            <span>
+              <strong><%= activeConversation.otherUser.name %></strong>
+              <small>@<%= activeConversation.otherUser.username %></small>
+            </span>
+          </a>
+        </div>
+        <div class="chat-scroll" data-chat-scroll data-conversation-id="<%= activeConversation.id %>" data-current-user-id="<%= currentUser.id %>">
+          <% if (hasMore) { %>
+            <div class="chat-load-more-wrap">
+              <button
+                class="button button-outline chat-load-more"
+                type="button"
+                data-load-older-messages
+                data-next-before="<%= nextBefore %>"
+              >Load older messages</button>
+            </div>
+          <% } %>
+          <% if (!messages.length) { %>
+            <p class="chat-empty-note muted" data-chat-empty>Say hello to @<%= activeConversation.otherUser.username %>. Messages appear here in real time.</p>
+          <% } %>
+          <ol class="chat-messages" data-chat-messages>
+            <% messages.forEach((msg) => { %>
+              <li class="chat-bubble-row <%= msg.isOwn ? 'is-own' : 'is-theirs' %>" data-message-id="<%= msg.id %>">
+                <div class="chat-bubble">
+                  <p class="chat-text"><%= msg.text %></p>
+                  <span class="chat-meta">
+                    <time datetime="<%= msg.createdAt %>"><%= new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' }).format(new Date(msg.createdAt)) %></time>
+                    <% if (msg.isOwn) { %>
+                      <span class="chat-read-status" data-read-status><%= msg.readByOther ? ' · Read' : ' · Sent' %></span>
+                    <% } %>
+                  </span>
+                </div>
+              </li>
+            <% }) %>
+          </ol>
+        </div>
+        <form class="chat-compose" action="/messages/<%= activeConversation.id %>/messages" method="post" data-chat-form data-conversation-id="<%= activeConversation.id %>">
+          <p class="comment-error chat-error" role="status" hidden></p>
+          <div class="chat-compose-row">
+            <input
+              type="text"
+              name="text"
+              maxlength="1000"
+              required
+              autocomplete="off"
+              placeholder="Write a message…"
+              aria-label="Message text"
+            >
+            <button class="button button-dark chat-send-btn" type="submit">Send</button>
+          </div>
+        </form>
+      <% } %>
+    </section>
+  </section>
+</main>
+<%- include('../partials/foot') %>

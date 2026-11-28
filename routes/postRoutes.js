@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -6,6 +7,7 @@ import { Router } from 'express';
 import mongoose from 'mongoose';
 import Post from '../models/Post.js';
 import Notification from '../models/Notification.js';
+import User from '../models/User.js';
 import requireAuth from '../middleware/requireAuth.js';
 import {
   MAX_POST_PHOTOS,
@@ -111,56 +113,114 @@ const requirePostOwner = async (req, res, next) => {
   }
 };
 
+const inFlightSubmissions = new Map();
+
 router.get('/new', requireAuth, (req, res) => {
   const initialMode = req.query.type === 'video' ? 'video' : 'image';
-  res.render('posts/new', { title: 'Create a post', initialMode });
+  res.render('posts/new', {
+    title: 'Create a post',
+    initialMode,
+    submissionToken: crypto.randomUUID(),
+  });
 });
 
 router.post('/', requireAuth, uploadFields, async (req, res, next) => {
+  const userId = req.session.user.id;
+  const rawToken = typeof req.body?.submissionToken === 'string' ? req.body.submissionToken.trim() : '';
+  const submissionToken = /^[a-zA-Z0-9_-]{8,128}$/.test(rawToken) ? rawToken : '';
+  const lockKey = submissionToken ? `${userId}:${submissionToken}` : '';
+
+  if (lockKey && inFlightSubmissions.has(lockKey)) {
+    try {
+      const outcome = await inFlightSubmissions.get(lockKey);
+      if (outcome?.redirectUrl) {
+        if (outcome.flashText) req.flash('success', outcome.flashText);
+        return res.redirect(outcome.redirectUrl);
+      }
+      return res.redirect('/');
+    } catch (error) {
+      return next(error);
+    }
+  }
+
   let uploadedAssets = [];
   let uploadedVideoAsset = null;
+  let resolveSubmission;
+  let rejectSubmission;
+
+  if (lockKey) {
+    const promise = new Promise((resolve, reject) => {
+      resolveSubmission = resolve;
+      rejectSubmission = reject;
+    });
+    inFlightSubmissions.set(lockKey, promise);
+  }
+
   try {
+    if (submissionToken) {
+      const existingPost = await Post.findOne({ author: userId, submissionId: submissionToken })
+        .select('mediaType');
+      if (existingPost) {
+        const redirectUrl = existingPost.mediaType === 'video' ? '/reels' : '/';
+        const flashText = existingPost.mediaType === 'video'
+          ? 'Your reel is out in the world.'
+          : 'Your post is already published.';
+        resolveSubmission?.({ redirectUrl, flashText });
+        req.flash('success', flashText);
+        return res.redirect(redirectUrl);
+      }
+    }
+
     const imageFiles = req.files?.images || [];
     const videoFiles = req.files?.video || [];
 
     if (imageFiles.length && videoFiles.length) {
+      resolveSubmission?.({ redirectUrl: '/posts/new' });
       req.flash('error', 'Please choose either photos or one short video per post.');
       return res.redirect('/posts/new');
     }
     if (!imageFiles.length && !videoFiles.length) {
+      resolveSubmission?.({ redirectUrl: '/posts/new' });
       req.flash('error', 'Choose photos or a short video to share.');
       return res.redirect('/posts/new');
     }
 
     const caption = req.body.caption?.trim() || '';
     if (caption.length > 500) {
+      const target = videoFiles.length ? '/posts/new?type=video' : '/posts/new';
+      resolveSubmission?.({ redirectUrl: target });
       req.flash('error', 'Captions can be up to 500 characters.');
-      return res.redirect(videoFiles.length ? '/posts/new?type=video' : '/posts/new');
+      return res.redirect(target);
     }
 
     if (videoFiles.length) {
       const videoFile = videoFiles[0];
       const { duration, error } = validateVideoUpload(videoFile);
       if (error) {
+        resolveSubmission?.({ redirectUrl: '/posts/new?type=video' });
         req.flash('error', error);
         return res.redirect('/posts/new?type=video');
       }
 
       uploadedVideoAsset = await uploadImageToImageKit(videoFile, '/frame/videos');
       await Post.create({
-        author: req.session.user.id,
+        author: userId,
         mediaType: 'video',
         video: uploadedVideoAsset.url,
         videoFileId: uploadedVideoAsset.fileId,
         videoDuration: Math.round(duration * 10) / 10,
         caption,
+        ...(submissionToken ? { submissionId: submissionToken } : {}),
       });
-      req.flash('success', 'Your reel is out in the world.');
+      const flashText = 'Your reel is out in the world.';
+      resolveSubmission?.({ redirectUrl: '/reels', flashText });
+      req.flash('success', flashText);
       return res.redirect('/reels');
     }
 
     const imageError = validateImageBatch(imageFiles);
     if (imageError) {
+      resolveSubmission?.({ redirectUrl: '/posts/new' });
       req.flash('error', imageError);
       return res.redirect('/posts/new');
     }
@@ -169,19 +229,36 @@ router.post('/', requireAuth, uploadFields, async (req, res, next) => {
     const images = uploadedAssets.map((asset) => asset.url);
 
     await Post.create({
-      author: req.session.user.id,
+      author: userId,
       mediaType: 'image',
       image: images[0],
       images,
       imageAssets: uploadedAssets,
       caption,
+      ...(submissionToken ? { submissionId: submissionToken } : {}),
     });
-    req.flash('success', images.length === 1 ? 'Your photo is out in the world.' : 'Your photos are out in the world.');
+    const flashText = images.length === 1 ? 'Your photo is out in the world.' : 'Your photos are out in the world.';
+    resolveSubmission?.({ redirectUrl: '/', flashText });
+    req.flash('success', flashText);
     res.redirect('/');
   } catch (error) {
     await deleteImagesFromImageKit(uploadedAssets.map((asset) => asset.fileId));
     if (uploadedVideoAsset?.fileId) await deleteImageFromImageKit(uploadedVideoAsset.fileId);
+
+    if (error?.code === 11000 && submissionToken) {
+      const existingPost = await Post.findOne({ author: userId, submissionId: submissionToken })
+        .select('mediaType');
+      if (existingPost) {
+        const redirectUrl = existingPost.mediaType === 'video' ? '/reels' : '/';
+        resolveSubmission?.({ redirectUrl });
+        return res.redirect(redirectUrl);
+      }
+    }
+
+    rejectSubmission?.(error);
     next(error);
+  } finally {
+    if (lockKey) inFlightSubmissions.delete(lockKey);
   }
 });
 
@@ -593,7 +670,9 @@ router.get('/:id/download', requireAuth, async (req, res, next) => {
       return res.status(400).render('error', { title: 'Invalid media', message: 'Unable to download this media file.' });
     }
 
-    const upstream = await fetch(parsed.toString());
+    const upstream = await fetch(parsed.toString(), {
+      signal: AbortSignal.timeout(20000),
+    });
     if (!upstream.ok || !upstream.body) {
       return res.status(502).render('error', { title: 'Download unavailable', message: 'Could not retrieve that media file right now.' });
     }
@@ -617,14 +696,18 @@ router.get('/:id', requireAuth, async (req, res, next) => {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(404).render('error', { title: 'Post not found', message: 'We couldn’t find that post.' });
     }
-    const post = await Post.findById(req.params.id)
-      .populate('author', 'name username avatar')
-      .populate('likes', 'name username avatar')
-      .populate('comments.author', 'name username avatar');
+    const [post, viewer] = await Promise.all([
+      Post.findById(req.params.id)
+        .populate('author', 'name username avatar')
+        .populate('likes', 'name username avatar')
+        .populate('comments.author', 'name username avatar'),
+      User.findById(req.session.user.id).select('following'),
+    ]);
     if (!post) {
       return res.status(404).render('error', { title: 'Post not found', message: 'We couldn’t find that post.' });
     }
-    res.render('posts/show', { title: `Post by @${post.author.username}`, post });
+    const followingIds = new Set((viewer?.following || []).map((id) => id.toString()));
+    res.render('posts/show', { title: `Post by @${post.author.username}`, post, followingIds });
   } catch (error) {
     next(error);
   }
