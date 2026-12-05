@@ -1,5 +1,7 @@
 import { Server } from 'socket.io';
+import mongoose from 'mongoose';
 import Conversation from '../models/Conversation.js';
+import User from '../models/User.js';
 
 export const attachSocketServer = (httpServer, sessionMiddleware) => {
   const io = new Server(httpServer);
@@ -8,13 +10,23 @@ export const attachSocketServer = (httpServer, sessionMiddleware) => {
     io.engine.use(sessionMiddleware);
   }
 
-  io.use((socket, next) => {
-    const userId = socket.request?.session?.user?.id;
-    if (!userId) {
-      return next(new Error('Unauthorized'));
+  io.use(async (socket, next) => {
+    try {
+      const sessionUser = socket.request?.session?.user;
+      if (!sessionUser?.id) {
+        return next(new Error('Unauthorized'));
+      }
+      if (mongoose.connection.readyState === 1) {
+        const dbUser = await User.findById(sessionUser.id).select('sessionVersion');
+        if (!dbUser || (dbUser.sessionVersion || 0) !== (sessionUser.sessionVersion || 0)) {
+          return next(new Error('Unauthorized'));
+        }
+      }
+      socket.userId = String(sessionUser.id);
+      next();
+    } catch {
+      next(new Error('Unauthorized'));
     }
-    socket.userId = String(userId);
-    next();
   });
 
   io.on('connection', (socket) => {

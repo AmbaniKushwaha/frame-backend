@@ -9,6 +9,7 @@ import flash from './middleware/flash.js';
 import { isImageKitError } from './config/imagekit.js';
 import Notification from './models/Notification.js';
 import Message from './models/Message.js';
+import User from './models/User.js';
 import authRoutes from './routes/authRoutes.js';
 import feedRoutes from './routes/feedRoutes.js';
 import profileRoutes from './routes/profileRoutes.js';
@@ -58,12 +59,26 @@ app.use(async (req, res, next) => {
     res.locals.notice = req.session.notice || null;
     delete req.session.notice;
     if (req.session.user) {
-      const [unreadNotifications, unreadMessages] = await Promise.all([
+      const [dbUser, unreadNotifications, unreadMessages] = await Promise.all([
+        User.findById(req.session.user.id).select('sessionVersion'),
         Notification.countDocuments({ recipient: req.session.user.id, read: false }),
         Message.countDocuments({ recipient: req.session.user.id, readBy: { $ne: req.session.user.id } }),
       ]);
-      res.locals.unreadNotificationCount = unreadNotifications;
-      res.locals.unreadMessageCount = unreadMessages;
+      const expectedVersion = dbUser?.sessionVersion || 0;
+      const sessionVersion = req.session.user.sessionVersion || 0;
+      if (!dbUser || expectedVersion !== sessionVersion) {
+        delete req.session.user;
+        res.locals.currentUser = null;
+        res.locals.unreadNotificationCount = 0;
+        res.locals.unreadMessageCount = 0;
+        req.session.notice = {
+          type: 'error',
+          text: 'Your session expired because your password was changed. Please sign in again.',
+        };
+      } else {
+        res.locals.unreadNotificationCount = unreadNotifications;
+        res.locals.unreadMessageCount = unreadMessages;
+      }
     } else {
       res.locals.unreadNotificationCount = 0;
       res.locals.unreadMessageCount = 0;

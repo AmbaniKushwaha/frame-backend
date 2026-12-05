@@ -2075,6 +2075,18 @@ body.viewer-open {
   color: var(--ink);
   border-bottom: 1px solid var(--lime);
 }
+.auth-forgot {
+  margin-top: -4px;
+  text-align: right;
+}
+.auth-forgot a {
+  font-size: 12px;
+  color: #82837b;
+  transition: color 0.2s;
+}
+.auth-forgot a:hover {
+  color: var(--ink);
+}
 .search-form {
   display: flex;
   align-items: center;
@@ -2639,6 +2651,7 @@ body.viewer-open {
 [data-resolved-theme="dark"] .back-link,
 [data-resolved-theme="dark"] .text-link,
 [data-resolved-theme="dark"] .post-edit-link,
+[data-resolved-theme="dark"] .auth-forgot a,
 [data-resolved-theme="dark"] .auth-switch {
   color: #9ca3af;
 }
@@ -2648,7 +2661,8 @@ body.viewer-open {
 [data-resolved-theme="dark"] .profile-logout-button:hover:not(:disabled),
 [data-resolved-theme="dark"] .back-link:hover,
 [data-resolved-theme="dark"] .text-link:hover,
-[data-resolved-theme="dark"] .post-edit-link:hover {
+[data-resolved-theme="dark"] .post-edit-link:hover,
+[data-resolved-theme="dark"] .auth-forgot a:hover {
   color: var(--ink);
 }
 [data-resolved-theme="dark"] .nav-link:hover,

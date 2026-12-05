@@ -11,9 +11,18 @@ A small photo-sharing app with user accounts, profile pages, photo posts, and a 
 ## Run locally
 
 1. Install dependencies with `npm install`.
-2. Copy `.env.example` to `.env` (loaded automatically via `dotenv`) and set `MONGODB_URI` to your MongoDB Atlas connection string, along with a long random `SESSION_SECRET`, your ImageKit credentials (`IMAGEKIT_PUBLIC_KEY`, `IMAGEKIT_PRIVATE_KEY`, `IMAGEKIT_URL_ENDPOINT`), and `GOOGLE_CLIENT_ID` if you enable Continue with Google.
+2. Copy `.env.example` to `.env` (loaded automatically via `dotenv`) and set `MONGODB_URI` to your MongoDB Atlas connection string, along with a long random `SESSION_SECRET`, your ImageKit credentials (`IMAGEKIT_PUBLIC_KEY`, `IMAGEKIT_PRIVATE_KEY`, `IMAGEKIT_URL_ENDPOINT`), `APP_BASE_URL`, SMTP settings (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`) for password reset and password-change emails, and `GOOGLE_CLIENT_ID` if you enable Continue with Google.
 3. Start the app with `npm run dev` for development or `npm start` for a regular run.
 4. Open `http://localhost:3000` and create an account.
+
+## Email Delivery Setup (Password Reset & Confirmation)
+
+Password reset links (built from `APP_BASE_URL`) and password-change confirmation emails use a single reusable Nodemailer SMTP transporter configured from `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM`.
+
+1. **Choose an SMTP provider** (such as Gmail with an App Password, Brevo, Resend SMTP, Postmark, or Mailtrap for local testing) and copy the host, port (`587` with `SMTP_SECURE=false` for STARTTLS, or `465` with `SMTP_SECURE=true` for implicit TLS), username, password, and verified sender address (`SMTP_FROM`).
+2. **Local development:** Set `APP_BASE_URL=http://localhost:3000` and your `SMTP_*` values in `.env`. Never hardcode credentials or commit `.env`.
+3. **Render production:** Set `APP_BASE_URL=https://<your-service>.onrender.com` along with `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM` in Render’s **Environment Variables** panel.
+4. If SMTP settings are missing or delivery fails, Frame never logs credentials or claims the email was sent, and reports a safe neutral message without disclosing whether an account exists.
 
 ## MongoDB Atlas & Deployment Setup
 
@@ -44,13 +53,15 @@ A small photo-sharing app with user accounts, profile pages, photo posts, and a 
    - `IMAGEKIT_PRIVATE_KEY`
    - `IMAGEKIT_URL_ENDPOINT`
    - `MAX_VIDEO_SIZE_MB` (optional, defaults to `50`)
+   - `APP_BASE_URL` (for example `https://<your-service>.onrender.com`, used for password reset links)
+   - `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` (SMTP credentials for password reset and password-change emails)
    - `GOOGLE_CLIENT_ID` (optional, required if enabling Continue with Google; add `https://<your-service>.onrender.com` to Google Cloud Authorized JavaScript origins)
 
 New post photos (`/frame/posts`), short videos (`/frame/videos`), and profile avatars (`/frame/avatars`) are buffered in memory by Multer and uploaded server-side to ImageKit via the official `@imagekit/nodejs` SDK without writing new media files to local disk. Removing or replacing ImageKit-hosted photos or videos automatically deletes the removed asset from ImageKit. Existing local files in `uploads/` continue to be served statically from `/uploads` until migrated.
 
 ## Features
 
-- Account registration with hashed passwords, session-based login, and Continue with Google (server-verified ID tokens)
+- Account registration with hashed passwords, session-based login, Continue with Google (server-verified ID tokens), and single-use forgot/reset password emails with password-change notifications
 - User follow system with Follow/Following controls on feed posts and profiles, clickable follower/following lists, and follow notifications
 - Real-time one-to-one direct messages (`/messages`) powered by Socket.IO, persistent conversation history with pagination, unread badges, and message notifications
 - Username search page with partial matching

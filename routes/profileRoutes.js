@@ -7,6 +7,7 @@ import Notification from '../models/Notification.js';
 import requireAuth from '../middleware/requireAuth.js';
 import upload from '../middleware/upload.js';
 import { uploadImageToImageKit, deleteImageFromImageKit } from '../config/imagekit.js';
+import { getEmailStatus, redactEmailSecrets, sendPasswordChangedEmail } from '../config/email.js';
 
 const router = Router();
 const VALID_THEMES = new Set(['light', 'dark', 'system']);
@@ -110,9 +111,35 @@ router.post('/settings/password', requireAuth, async (req, res, next) => {
     }
 
     user.passwordHash = await bcrypt.hash(newPassword, 12);
+    user.sessionVersion = (user.sessionVersion || 0) + 1;
     await user.save();
+    req.session.user.sessionVersion = user.sessionVersion;
 
-    req.flash('success', 'Your password has been updated.');
+    const emailStatus = getEmailStatus();
+    if (!emailStatus.configured) {
+      console.warn(
+        `Password change confirmation email skipped: SMTP settings missing (${emailStatus.missing.join(', ')}).`,
+      );
+      req.flash(
+        'success',
+        'Your password has been updated. Confirmation email could not be sent because email delivery is not configured.',
+      );
+      return res.redirect('/settings');
+    }
+
+    try {
+      await sendPasswordChangedEmail({ to: user.email, name: user.name });
+      req.flash('success', 'Your password has been updated. A security confirmation email has been sent.');
+    } catch (mailError) {
+      console.error(
+        'Failed to send password change confirmation email:',
+        redactEmailSecrets(mailError?.message || 'Delivery error'),
+      );
+      req.flash(
+        'success',
+        'Your password has been updated, though we could not send the confirmation email right now.',
+      );
+    }
     res.redirect('/settings');
   } catch (error) {
     next(error);

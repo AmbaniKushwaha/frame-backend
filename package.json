@@ -24,6 +24,7 @@
     "method-override": "^3.0.0",
     "mongoose": "^8.9.5",
     "multer": "^2.5.0",
+    "nodemailer": "^10.6.3",
     "socket.io": "^4.8.4"
   },
   "devDependencies": {
