@@ -1,10 +1,19 @@
 import 'dotenv/config';
 import http from 'node:http';
 import connectDatabase, { redactMongoUriCredentials } from './config/db.js';
+import { redactEmailSecrets } from './config/email.js';
 import { attachSocketServer } from './config/socket.js';
+import { getAllowedFrontendOrigins } from './middleware/security.js';
 
 const port = Number(process.env.PORT || 3000);
 const host = process.env.HOST || '0.0.0.0';
+
+process.on('unhandledRejection', (reason) => {
+  console.error(
+    'Unhandled rejection:',
+    redactMongoUriCredentials(redactEmailSecrets(reason?.stack || reason?.message || reason)),
+  );
+});
 
 try {
   if (
@@ -13,6 +22,10 @@ try {
       process.env.SESSION_SECRET.trim() === 'replace-this-with-a-long-random-secret')
   ) {
     throw new Error('SESSION_SECRET must be set to a strong random value in production.');
+  }
+
+  if (getAllowedFrontendOrigins().size === 0) {
+    console.warn('Warning: FRONTEND_ORIGIN is not set. Cross-origin API and Socket.IO requests will be rejected by CORS.');
   }
 
   await connectDatabase();
@@ -24,6 +37,9 @@ try {
     console.log(`Frame is running at http://${host}:${port}`);
   });
 } catch (error) {
-  console.error('Could not start the app:', redactMongoUriCredentials(error?.message || error));
+  console.error(
+    'Could not start the app:',
+    redactMongoUriCredentials(redactEmailSecrets(error?.message || error)),
+  );
   process.exit(1);
 }

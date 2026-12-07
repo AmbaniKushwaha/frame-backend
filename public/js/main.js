@@ -1,3 +1,11 @@
+const getCsrfToken = () =>
+  document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+
+const csrfFetchHeaders = (extra = {}) => {
+  const token = getCsrfToken();
+  return token ? { ...extra, 'X-CSRF-Token': token } : extra;
+};
+
 const applySystemTheme = () => {
   const root = document.documentElement;
   if ((root.dataset.theme || 'dark') !== 'system') return;
@@ -648,7 +656,7 @@ if (viewer && postsDataScript) {
           try {
             const response = await fetch(`/posts/${post.id}/comments/${comment.id}`, {
               method: 'DELETE',
-              headers: { Accept: 'application/json', 'X-Requested-With': 'fetch' },
+              headers: csrfFetchHeaders({ Accept: 'application/json', 'X-Requested-With': 'fetch' }),
             });
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || 'Could not delete comment.');
@@ -853,7 +861,7 @@ if (viewer && postsDataScript) {
     try {
       const response = await fetch(`/posts/${post.id}/like`, {
         method: 'POST',
-        headers: { Accept: 'application/json', 'X-Requested-With': 'fetch' },
+        headers: csrfFetchHeaders({ Accept: 'application/json', 'X-Requested-With': 'fetch' }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Could not update like.');
@@ -884,11 +892,11 @@ if (viewer && postsDataScript) {
     try {
       const response = await fetch(`/posts/${post.id}/comments`, {
         method: 'POST',
-        headers: {
+        headers: csrfFetchHeaders({
           'Content-Type': 'application/json',
           Accept: 'application/json',
           'X-Requested-With': 'fetch',
-        },
+        }),
         body: JSON.stringify({ text }),
       });
       const data = await response.json();
@@ -1223,7 +1231,7 @@ document.addEventListener('submit', async (event) => {
   try {
     const response = await fetch(followForm.action, {
       method: 'POST',
-      headers: { Accept: 'application/json', 'X-Requested-With': 'fetch' },
+      headers: csrfFetchHeaders({ Accept: 'application/json', 'X-Requested-With': 'fetch' }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
@@ -1330,7 +1338,7 @@ document.addEventListener('submit', async (event) => {
     try {
       const response = await fetch(likeForm.action, {
         method: 'POST',
-        headers: { Accept: 'application/json', 'X-Requested-With': 'fetch' },
+        headers: csrfFetchHeaders({ Accept: 'application/json', 'X-Requested-With': 'fetch' }),
       });
       const data = await response.json();
       if (!response.ok) return;
@@ -1366,7 +1374,7 @@ document.addEventListener('submit', async (event) => {
     try {
       const response = await fetch(`/notifications/${notificationId}/read`, {
         method: 'POST',
-        headers: { Accept: 'application/json', 'X-Requested-With': 'fetch' },
+        headers: csrfFetchHeaders({ Accept: 'application/json', 'X-Requested-With': 'fetch' }),
       });
       const data = await response.json();
       if (!response.ok) return;
@@ -1391,7 +1399,7 @@ document.addEventListener('submit', async (event) => {
     try {
       const response = await fetch('/notifications/read-all', {
         method: 'POST',
-        headers: { Accept: 'application/json', 'X-Requested-With': 'fetch' },
+        headers: csrfFetchHeaders({ Accept: 'application/json', 'X-Requested-With': 'fetch' }),
       });
       const data = await response.json();
       if (!response.ok) return;
@@ -1424,11 +1432,11 @@ document.addEventListener('submit', async (event) => {
     try {
       const response = await fetch(commentForm.action, {
         method: 'POST',
-        headers: {
+        headers: csrfFetchHeaders({
           'Content-Type': 'application/json',
           Accept: 'application/json',
           'X-Requested-With': 'fetch',
-        },
+        }),
         body: JSON.stringify({ text }),
       });
       const data = await response.json();
@@ -1456,7 +1464,7 @@ document.addEventListener('submit', async (event) => {
     try {
       const response = await fetch(`/posts/${postId}/comments/${commentId}`, {
         method: 'DELETE',
-        headers: { Accept: 'application/json', 'X-Requested-With': 'fetch' },
+        headers: csrfFetchHeaders({ Accept: 'application/json', 'X-Requested-With': 'fetch' }),
       });
       const data = await response.json();
       if (!response.ok) return;
@@ -1609,7 +1617,7 @@ if (deleteModal) {
     try {
       const response = await fetch(`/posts/${postId}`, {
         method: 'DELETE',
-        headers: { Accept: 'application/json', 'X-Requested-With': 'fetch' },
+        headers: csrfFetchHeaders({ Accept: 'application/json', 'X-Requested-With': 'fetch' }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -1783,11 +1791,11 @@ if (chatForm && activeConvId) {
     try {
       const response = await fetch(chatForm.action, {
         method: 'POST',
-        headers: {
+        headers: csrfFetchHeaders({
           'Content-Type': 'application/json',
           Accept: 'application/json',
           'X-Requested-With': 'fetch',
-        },
+        }),
         body: JSON.stringify({ text }),
       });
       const data = await response.json().catch(() => ({}));
@@ -1870,7 +1878,7 @@ if (hasNavBadges && typeof io === 'function') {
       try {
         const res = await fetch(`/messages/${activeConvId}/read`, {
           method: 'POST',
-          headers: { Accept: 'application/json', 'X-Requested-With': 'fetch' },
+          headers: csrfFetchHeaders({ Accept: 'application/json', 'X-Requested-With': 'fetch' }),
         });
         if (res.ok) {
           const counts = await res.json();

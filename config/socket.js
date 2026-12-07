@@ -2,9 +2,30 @@ import { Server } from 'socket.io';
 import mongoose from 'mongoose';
 import Conversation from '../models/Conversation.js';
 import User from '../models/User.js';
+import { isOriginAllowed } from '../middleware/security.js';
 
 export const attachSocketServer = (httpServer, sessionMiddleware) => {
-  const io = new Server(httpServer);
+  const io = new Server(httpServer, {
+    cors: (req, callback) => {
+      const origin = req?.headers?.origin;
+      if (!origin || !isOriginAllowed(origin, req)) {
+        return callback(null, { origin: false });
+      }
+      return callback(null, {
+        origin,
+        credentials: true,
+        methods: ['GET', 'POST'],
+        allowedHeaders: ['Content-Type', 'X-Requested-With', 'X-CSRF-Token'],
+      });
+    },
+    allowRequest: (req, callback) => {
+      const origin = req?.headers?.origin;
+      if (!origin || isOriginAllowed(origin, req)) {
+        return callback(null, true);
+      }
+      return callback('Origin not allowed', false);
+    },
+  });
 
   if (sessionMiddleware) {
     io.engine.use(sessionMiddleware);

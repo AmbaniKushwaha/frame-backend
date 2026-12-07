@@ -4,26 +4,29 @@ import express from 'express';
 import session from 'express-session';
 import MongoStore from 'connect-mongo';
 import mongoose from 'mongoose';
-import methodOverride from 'method-override';
-import flash from './middleware/flash.js';
+import {
+  applySessionCookiePolicy,
+  corsMiddleware,
+  csrfProtection,
+  ensureCsrfToken,
+  rejectDisallowedCorsOrigin,
+  resolveSessionCookiePolicy,
+} from './middleware/security.js';
 import { isImageKitError } from './config/imagekit.js';
+import { redactMongoUriCredentials } from './config/db.js';
+import { redactEmailSecrets } from './config/email.js';
 import Notification from './models/Notification.js';
 import Message from './models/Message.js';
 import User from './models/User.js';
-import authRoutes from './routes/authRoutes.js';
-import feedRoutes from './routes/feedRoutes.js';
-import profileRoutes from './routes/profileRoutes.js';
-import postRoutes from './routes/postRoutes.js';
-import messageRoutes from './routes/messageRoutes.js';
+import apiRoutes from './routes/apiRoutes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
 app.set('trust proxy', 1);
-app.set('view engine', 'ejs');
-app.set('views', path.join(__dirname, 'views'));
-app.locals.formatDate = (date) => new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(date);
+app.locals.formatDate = (date) =>
+  new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(date);
 
 app.get('/healthz', (req, res) => {
   const dbReady = mongoose.connection.readyState === 1;
@@ -33,11 +36,18 @@ app.get('/healthz', (req, res) => {
   });
 });
 
+app.get('/', (_req, res) => {
+  res.json({ ok: true, service: 'frame-api' });
+});
+
+app.use(corsMiddleware);
+app.use(rejectDisallowedCorsOrigin);
+
 app.use(express.json({ limit: '20kb' }));
 app.use(express.urlencoded({ extended: true, limit: '20kb' }));
-app.use(express.static(path.join(__dirname, 'public')));
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
-app.use(methodOverride('_method'));
+
+const initialCookiePolicy = resolveSessionCookiePolicy();
 const sessionMiddleware = session({
   name: 'frame.sid',
   secret: process.env.SESSION_SECRET || 'development-only-change-me',
@@ -46,18 +56,22 @@ const sessionMiddleware = session({
   store: mongoose.connection.readyState === 1
     ? MongoStore.create({ client: mongoose.connection.getClient() })
     : (process.env.MONGODB_URI ? MongoStore.create({ mongoUrl: process.env.MONGODB_URI }) : undefined),
-  cookie: { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production', maxAge: 7 * 24 * 60 * 60 * 1000 }
+  cookie: {
+    httpOnly: true,
+    sameSite: initialCookiePolicy.sameSite,
+    secure: initialCookiePolicy.secure,
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  },
 });
 
 app.set('sessionMiddleware', sessionMiddleware);
 app.use(sessionMiddleware);
-app.use(flash);
+app.use(applySessionCookiePolicy);
 
 app.use(async (req, res, next) => {
   try {
     res.locals.currentUser = req.session.user || null;
-    res.locals.notice = req.session.notice || null;
-    delete req.session.notice;
+    res.locals.csrfToken = req.session.user ? ensureCsrfToken(req) : '';
     if (req.session.user) {
       const [dbUser, unreadNotifications, unreadMessages] = await Promise.all([
         User.findById(req.session.user.id).select('sessionVersion'),
@@ -68,13 +82,11 @@ app.use(async (req, res, next) => {
       const sessionVersion = req.session.user.sessionVersion || 0;
       if (!dbUser || expectedVersion !== sessionVersion) {
         delete req.session.user;
+        delete req.session.csrfToken;
         res.locals.currentUser = null;
+        res.locals.csrfToken = '';
         res.locals.unreadNotificationCount = 0;
         res.locals.unreadMessageCount = 0;
-        req.session.notice = {
-          type: 'error',
-          text: 'Your session expired because your password was changed. Please sign in again.',
-        };
       } else {
         res.locals.unreadNotificationCount = unreadNotifications;
         res.locals.unreadMessageCount = unreadMessages;
@@ -89,11 +101,9 @@ app.use(async (req, res, next) => {
   }
 });
 
-app.use('/', authRoutes);
-app.use('/', feedRoutes);
-app.use('/', profileRoutes);
-app.use('/posts', postRoutes);
-app.use('/messages', messageRoutes);
+app.use(csrfProtection);
+
+app.use('/api', apiRoutes);
 
 const getUploadErrorMessage = (error) => {
   if (error.code === 'LIMIT_FILE_SIZE') {
@@ -109,23 +119,23 @@ const getUploadErrorMessage = (error) => {
   return error.message || 'We could not upload that file.';
 };
 
-app.use((req, res) => res.status(404).render('error', { title: 'Page not found', message: 'That page wandered off. Let’s get you back to the feed.' }));
-app.use((error, req, res, next) => {
-  console.error(error);
+app.use((_req, res) => {
+  res.status(404).json({ error: 'Not found.' });
+});
+
+app.use((error, _req, res, _next) => {
+  console.error(redactMongoUriCredentials(redactEmailSecrets(error?.stack || error?.message || error)));
   if (
     error.name === 'MulterError' ||
     error.message?.startsWith('Please choose') ||
     isImageKitError(error)
   ) {
-    req.session.notice = {
-      type: 'error',
-      text: isImageKitError(error)
-        ? 'We could not upload your media right now. Please check your ImageKit configuration and try again.'
-        : getUploadErrorMessage(error),
-    };
-    return res.redirect(req.get('referer') || '/');
+    const message = isImageKitError(error)
+      ? 'We could not upload your media right now. Please check your ImageKit configuration and try again.'
+      : getUploadErrorMessage(error);
+    return res.status(400).json({ error: message });
   }
-  res.status(error.status || 500).render('error', { title: 'Something went wrong', message: error.message || 'Please try again in a moment.' });
+  return res.status(error.status || 500).json({ error: error.message || 'Please try again in a moment.' });
 });
 
 export default app;

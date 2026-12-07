@@ -1,5 +1,4 @@
 import fs from 'node:fs/promises';
-import crypto from 'node:crypto';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +8,7 @@ import Post from '../models/Post.js';
 import Notification from '../models/Notification.js';
 import User from '../models/User.js';
 import requireAuth from '../middleware/requireAuth.js';
+import { requireMultipartCsrf } from '../middleware/security.js';
 import {
   MAX_POST_PHOTOS,
   MAX_IMAGE_SIZE,
@@ -35,9 +35,70 @@ const uploadFields = postMediaUpload.fields([
   { name: 'video', maxCount: 1 },
 ]);
 
-const wantsJson = (req) =>
-  req.headers['x-requested-with'] === 'fetch' ||
-  req.accepts(['html', 'json']) === 'json';
+const asString = (value) => (typeof value === 'string' ? value : '');
+
+export const serializePost = (post, viewerId = '', followingIds = new Set(), formatDate = (d) => String(d)) => {
+  const likes = post.likes || [];
+  const likedUsers = likes
+    .filter((u) => u && typeof u === 'object' && u.username)
+    .map((u) => ({
+      id: u.id || u._id?.toString() || '',
+      name: u.name,
+      username: u.username,
+      avatar: u.avatar || '',
+    }));
+  const authorObj = post.author && typeof post.author === 'object' ? post.author : {};
+  const authorId = authorObj.id || authorObj._id?.toString() || post.author?.toString() || '';
+  const isOwner = Boolean(viewerId && authorId === viewerId);
+  const isFollowingAuthor = Boolean(
+    !isOwner &&
+    followingIds &&
+    (typeof followingIds.has === 'function'
+      ? followingIds.has(authorId)
+      : Array.isArray(followingIds) && followingIds.includes(authorId)),
+  );
+  const comments = (post.comments || []).map((comment) => {
+    const cAuthor = comment.author && typeof comment.author === 'object'
+      ? comment.author
+      : { username: 'deleted', name: 'Deleted user' };
+    const cAuthorId = comment.author?._id?.toString() || comment.author?.id || '';
+    return {
+      id: comment._id?.toString() || comment.id || '',
+      text: comment.text,
+      date: formatDate(comment.createdAt || post.createdAt),
+      canDelete: Boolean(viewerId && (cAuthorId === viewerId || authorId === viewerId)),
+      author: {
+        id: cAuthorId,
+        name: cAuthor.name,
+        username: cAuthor.username,
+        avatar: cAuthor.avatar || '',
+      },
+    };
+  });
+
+  return {
+    id: post.id || post._id?.toString() || '',
+    mediaType: post.isVideo || post.mediaType === 'video' ? 'video' : 'image',
+    isVideo: Boolean(post.isVideo || post.mediaType === 'video'),
+    video: post.video || '',
+    photos: post.photos || (post.images?.length ? post.images : (post.image ? [post.image] : [])),
+    caption: post.caption || '',
+    createdAt: post.createdAt,
+    date: formatDate(post.createdAt || new Date()),
+    isOwner,
+    isFollowingAuthor,
+    author: {
+      id: authorId,
+      name: authorObj.name || '',
+      username: authorObj.username || '',
+      avatar: authorObj.avatar || '',
+    },
+    likesCount: likes.length,
+    liked: Boolean(viewerId && likes.some((u) => (u?._id?.toString() || u?.id || u?.toString()) === viewerId)),
+    likedUsers,
+    comments,
+  };
+};
 
 const MIME_TO_EXT = {
   'image/jpeg': '.jpg',
@@ -91,20 +152,14 @@ const validateVideoUpload = (file) => {
 const requirePostOwner = async (req, res, next) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-      return wantsJson(req)
-        ? res.status(404).json({ error: 'Post not found.' })
-        : res.status(404).render('error', { title: 'Post not found', message: 'We couldn’t find that post.' });
+      return res.status(404).json({ error: 'Post not found.' });
     }
     const post = await Post.findById(req.params.id);
     if (!post) {
-      return wantsJson(req)
-        ? res.status(404).json({ error: 'Post not found.' })
-        : res.status(404).render('error', { title: 'Post not found', message: 'We couldn’t find that post.' });
+      return res.status(404).json({ error: 'Post not found.' });
     }
     if (post.author.toString() !== req.session.user.id) {
-      return wantsJson(req)
-        ? res.status(403).json({ error: 'You can only modify your own posts.' })
-        : res.status(403).render('error', { title: 'Access denied', message: 'You can only modify your own posts.' });
+      return res.status(403).json({ error: 'You can only modify your own posts.' });
     }
     req.post = post;
     next();
@@ -115,16 +170,7 @@ const requirePostOwner = async (req, res, next) => {
 
 const inFlightSubmissions = new Map();
 
-router.get('/new', requireAuth, (req, res) => {
-  const initialMode = req.query.type === 'video' ? 'video' : 'image';
-  res.render('posts/new', {
-    title: 'Create a post',
-    initialMode,
-    submissionToken: crypto.randomUUID(),
-  });
-});
-
-router.post('/', requireAuth, uploadFields, async (req, res, next) => {
+router.post('/', requireAuth, uploadFields, requireMultipartCsrf, async (req, res, next) => {
   const userId = req.session.user.id;
   const rawToken = typeof req.body?.submissionToken === 'string' ? req.body.submissionToken.trim() : '';
   const submissionToken = /^[a-zA-Z0-9_-]{8,128}$/.test(rawToken) ? rawToken : '';
@@ -133,11 +179,11 @@ router.post('/', requireAuth, uploadFields, async (req, res, next) => {
   if (lockKey && inFlightSubmissions.has(lockKey)) {
     try {
       const outcome = await inFlightSubmissions.get(lockKey);
-      if (outcome?.redirectUrl) {
-        if (outcome.flashText) req.flash('success', outcome.flashText);
-        return res.redirect(outcome.redirectUrl);
-      }
-      return res.redirect('/');
+      return res.status(outcome?.post ? 201 : 200).json({
+        post: outcome?.post || null,
+        message: outcome?.flashText || 'Your post is already published.',
+        redirectUrl: outcome?.redirectUrl || '/',
+      });
     } catch (error) {
       return next(error);
     }
@@ -166,44 +212,38 @@ router.post('/', requireAuth, uploadFields, async (req, res, next) => {
           ? 'Your reel is out in the world.'
           : 'Your post is already published.';
         resolveSubmission?.({ redirectUrl, flashText });
-        req.flash('success', flashText);
-        return res.redirect(redirectUrl);
+        return res.json({ redirectUrl, message: flashText, postId: existingPost._id.toString() });
       }
     }
 
     const imageFiles = req.files?.images || [];
     const videoFiles = req.files?.video || [];
+    const failCreate = (message, target = '/posts/new') => {
+      resolveSubmission?.({ redirectUrl: target });
+      return res.status(400).json({ error: message });
+    };
 
     if (imageFiles.length && videoFiles.length) {
-      resolveSubmission?.({ redirectUrl: '/posts/new' });
-      req.flash('error', 'Please choose either photos or one short video per post.');
-      return res.redirect('/posts/new');
+      return failCreate('Please choose either photos or one short video per post.');
     }
     if (!imageFiles.length && !videoFiles.length) {
-      resolveSubmission?.({ redirectUrl: '/posts/new' });
-      req.flash('error', 'Choose photos or a short video to share.');
-      return res.redirect('/posts/new');
+      return failCreate('Choose photos or a short video to share.');
     }
 
-    const caption = req.body.caption?.trim() || '';
+    const caption = asString(req.body?.caption).trim();
     if (caption.length > 500) {
-      const target = videoFiles.length ? '/posts/new?type=video' : '/posts/new';
-      resolveSubmission?.({ redirectUrl: target });
-      req.flash('error', 'Captions can be up to 500 characters.');
-      return res.redirect(target);
+      return failCreate('Captions can be up to 500 characters.', videoFiles.length ? '/posts/new?type=video' : '/posts/new');
     }
 
     if (videoFiles.length) {
       const videoFile = videoFiles[0];
       const { duration, error } = validateVideoUpload(videoFile);
       if (error) {
-        resolveSubmission?.({ redirectUrl: '/posts/new?type=video' });
-        req.flash('error', error);
-        return res.redirect('/posts/new?type=video');
+        return failCreate(error, '/posts/new?type=video');
       }
 
       uploadedVideoAsset = await uploadImageToImageKit(videoFile, '/frame/videos');
-      await Post.create({
+      const created = await Post.create({
         author: userId,
         mediaType: 'video',
         video: uploadedVideoAsset.url,
@@ -213,22 +253,20 @@ router.post('/', requireAuth, uploadFields, async (req, res, next) => {
         ...(submissionToken ? { submissionId: submissionToken } : {}),
       });
       const flashText = 'Your reel is out in the world.';
-      resolveSubmission?.({ redirectUrl: '/reels', flashText });
-      req.flash('success', flashText);
-      return res.redirect('/reels');
+      const serialized = { id: created.id, mediaType: 'video', redirectUrl: '/reels' };
+      resolveSubmission?.({ redirectUrl: '/reels', flashText, post: serialized });
+      return res.status(201).json({ post: serialized, redirectUrl: '/reels', message: flashText });
     }
 
     const imageError = validateImageBatch(imageFiles);
     if (imageError) {
-      resolveSubmission?.({ redirectUrl: '/posts/new' });
-      req.flash('error', imageError);
-      return res.redirect('/posts/new');
+      return failCreate(imageError);
     }
 
     uploadedAssets = await uploadImagesToImageKit(imageFiles, '/frame/posts');
     const images = uploadedAssets.map((asset) => asset.url);
 
-    await Post.create({
+    const created = await Post.create({
       author: userId,
       mediaType: 'image',
       image: images[0],
@@ -238,9 +276,9 @@ router.post('/', requireAuth, uploadFields, async (req, res, next) => {
       ...(submissionToken ? { submissionId: submissionToken } : {}),
     });
     const flashText = images.length === 1 ? 'Your photo is out in the world.' : 'Your photos are out in the world.';
-    resolveSubmission?.({ redirectUrl: '/', flashText });
-    req.flash('success', flashText);
-    res.redirect('/');
+    const serialized = { id: created.id, mediaType: 'image', redirectUrl: '/' };
+    resolveSubmission?.({ redirectUrl: '/', flashText, post: serialized });
+    return res.status(201).json({ post: serialized, redirectUrl: '/', message: flashText });
   } catch (error) {
     await deleteImagesFromImageKit(uploadedAssets.map((asset) => asset.fileId));
     if (uploadedVideoAsset?.fileId) await deleteImageFromImageKit(uploadedVideoAsset.fileId);
@@ -251,7 +289,7 @@ router.post('/', requireAuth, uploadFields, async (req, res, next) => {
       if (existingPost) {
         const redirectUrl = existingPost.mediaType === 'video' ? '/reels' : '/';
         resolveSubmission?.({ redirectUrl });
-        return res.redirect(redirectUrl);
+        return res.json({ redirectUrl, postId: existingPost._id.toString() });
       }
     }
 
@@ -262,19 +300,13 @@ router.post('/', requireAuth, uploadFields, async (req, res, next) => {
   }
 });
 
-router.get('/:id/edit', requireAuth, requirePostOwner, (req, res) => {
-  res.render('posts/edit', { title: 'Edit post', post: req.post });
-});
-
-router.put('/:id', requireAuth, requirePostOwner, uploadFields, async (req, res, next) => {
-  const editUrl = `/posts/${req.post.id}/edit`;
+router.put('/:id', requireAuth, requirePostOwner, uploadFields, requireMultipartCsrf, async (req, res, next) => {
   let uploadedAssets = [];
   let uploadedVideoAsset = null;
   try {
-    const caption = req.body.caption?.trim() || '';
+    const caption = asString(req.body?.caption).trim();
     if (caption.length > 500) {
-      req.flash('error', 'Captions can be up to 500 characters.');
-      return res.redirect(editUrl);
+      return res.status(400).json({ error: 'Captions can be up to 500 characters.' });
     }
 
     const imageFiles = req.files?.images || [];
@@ -282,8 +314,9 @@ router.put('/:id', requireAuth, requirePostOwner, uploadFields, async (req, res,
 
     if (req.post.isVideo) {
       if (imageFiles.length) {
-        req.flash('error', 'Video posts can only be updated with a replacement MP4 or WebM video.');
-        return res.redirect(editUrl);
+        return res.status(400).json({
+          error: 'Video posts can only be updated with a replacement MP4 or WebM video.',
+        });
       }
 
       const previousVideoFileId = req.post.videoFileId;
@@ -291,8 +324,7 @@ router.put('/:id', requireAuth, requirePostOwner, uploadFields, async (req, res,
         const videoFile = videoFiles[0];
         const { duration, error } = validateVideoUpload(videoFile);
         if (error) {
-          req.flash('error', error);
-          return res.redirect(editUrl);
+          return res.status(400).json({ error });
         }
         uploadedVideoAsset = await uploadImageToImageKit(videoFile, '/frame/videos');
         req.post.video = uploadedVideoAsset.url;
@@ -307,19 +339,16 @@ router.put('/:id', requireAuth, requirePostOwner, uploadFields, async (req, res,
         await cleanupUnreferencedImageKitFiles(req.post._id, [previousVideoFileId]);
       }
 
-      req.flash('success', 'Your post has been updated.');
-      return res.redirect('/reels');
+      return res.json({ redirectUrl: '/reels', message: 'Your post has been updated.' });
     }
 
     if (videoFiles.length) {
-      req.flash('error', 'Photo posts can only be updated with photos.');
-      return res.redirect(editUrl);
+      return res.status(400).json({ error: 'Photo posts can only be updated with photos.' });
     }
 
     const imageError = validateImageBatch(imageFiles);
     if (imageError) {
-      req.flash('error', imageError);
-      return res.redirect(editUrl);
+      return res.status(400).json({ error: imageError });
     }
 
     const currentPhotos = req.post.photos;
@@ -340,12 +369,10 @@ router.put('/:id', requireAuth, requirePostOwner, uploadFields, async (req, res,
 
     const totalCount = keptImages.length + imageFiles.length;
     if (!totalCount) {
-      req.flash('error', 'A post needs at least one photo.');
-      return res.redirect(editUrl);
+      return res.status(400).json({ error: 'A post needs at least one photo.' });
     }
     if (totalCount > MAX_POST_PHOTOS) {
-      req.flash('error', `You can upload up to ${MAX_POST_PHOTOS} photos per post.`);
-      return res.redirect(editUrl);
+      return res.status(400).json({ error: `You can upload up to ${MAX_POST_PHOTOS} photos per post.` });
     }
 
     uploadedAssets = await uploadImagesToImageKit(imageFiles, '/frame/posts');
@@ -370,33 +397,13 @@ router.put('/:id', requireAuth, requirePostOwner, uploadFields, async (req, res,
     await req.post.save();
 
     await cleanupUnreferencedImageKitFiles(req.post._id, removedFileIds);
-    req.flash('success', 'Your post has been updated.');
-    res.redirect('/');
+    return res.json({ redirectUrl: '/', message: 'Your post has been updated.' });
   } catch (error) {
     await deleteImagesFromImageKit(uploadedAssets.map((asset) => asset.fileId));
     if (uploadedVideoAsset?.fileId) await deleteImageFromImageKit(uploadedVideoAsset.fileId);
     next(error);
   }
 });
-
-const getDeleteRedirectTarget = (req, post) => {
-  const fallback = post.isVideo ? '/reels' : '/';
-  const referer = req.get('referer');
-  if (!referer) return fallback;
-  try {
-    const refUrl = new URL(referer, 'http://localhost');
-    const postId = post.id || post._id.toString();
-    if (
-      refUrl.pathname === `/posts/${postId}` ||
-      refUrl.pathname === `/posts/${postId}/edit`
-    ) {
-      return fallback;
-    }
-    return `${refUrl.pathname}${refUrl.search}`;
-  } catch {
-    return fallback;
-  }
-};
 
 router.delete('/:id', requireAuth, requirePostOwner, async (req, res, next) => {
   try {
@@ -412,25 +419,18 @@ router.delete('/:id', requireAuth, requirePostOwner, async (req, res, next) => {
 
     const deletedResult = await Post.deleteOne({ _id: post._id, author: req.session.user.id });
     if (!deletedResult?.deletedCount) {
-      return wantsJson(req)
-        ? res.status(404).json({ error: 'Post not found.' })
-        : res.status(404).render('error', { title: 'Post not found', message: 'We couldn’t find that post.' });
+      return res.status(404).json({ error: 'Post not found.' });
     }
 
     await Notification.deleteMany({ post: post._id });
     await cleanupUnreferencedImageKitFiles(post._id, uniqueFileIds);
 
     const message = isVideo ? 'Your reel has been deleted.' : 'Your post has been deleted.';
-    if (wantsJson(req)) {
-      return res.json({
-        deletedId: postId,
-        mediaType: isVideo ? 'video' : 'image',
-        message,
-      });
-    }
-
-    req.flash('success', message);
-    return res.redirect(getDeleteRedirectTarget(req, post));
+    return res.json({
+      deletedId: postId,
+      mediaType: isVideo ? 'video' : 'image',
+      message,
+    });
   } catch (error) {
     next(error);
   }
@@ -449,15 +449,11 @@ const serializeLikedUsers = (likes = []) =>
 router.post('/:id/like', requireAuth, async (req, res, next) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-      return wantsJson(req)
-        ? res.status(404).json({ error: 'Post not found.' })
-        : res.status(404).render('error', { title: 'Post not found', message: 'We couldn’t find that post.' });
+      return res.status(404).json({ error: 'Post not found.' });
     }
     const post = await Post.findById(req.params.id);
     if (!post) {
-      return wantsJson(req)
-        ? res.status(404).json({ error: 'Post not found.' })
-        : res.status(404).render('error', { title: 'Post not found', message: 'We couldn’t find that post.' });
+      return res.status(404).json({ error: 'Post not found.' });
     }
 
     const userId = req.session.user.id;
@@ -488,10 +484,7 @@ router.post('/:id/like', requireAuth, async (req, res, next) => {
     const likedUsers = serializeLikedUsers(updated.likes);
     const likesCount = updated.likes.length;
 
-    if (wantsJson(req)) {
-      return res.json({ liked, likesCount, likedUsers });
-    }
-    res.redirect(req.get('referer') || '/');
+    return res.json({ liked, likesCount, likedUsers });
   } catch (error) {
     next(error);
   }
@@ -515,27 +508,19 @@ router.get('/:id/likes', requireAuth, async (req, res, next) => {
 router.post('/:id/comments', requireAuth, async (req, res, next) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-      return wantsJson(req)
-        ? res.status(404).json({ error: 'Post not found.' })
-        : res.status(404).render('error', { title: 'Post not found', message: 'We couldn’t find that post.' });
+      return res.status(404).json({ error: 'Post not found.' });
     }
     const post = await Post.findById(req.params.id);
     if (!post) {
-      return wantsJson(req)
-        ? res.status(404).json({ error: 'Post not found.' })
-        : res.status(404).render('error', { title: 'Post not found', message: 'We couldn’t find that post.' });
+      return res.status(404).json({ error: 'Post not found.' });
     }
 
-    const text = req.body.text?.trim() || '';
+    const text = asString(req.body?.text).trim();
     if (!text) {
-      if (wantsJson(req)) return res.status(400).json({ error: 'Please enter a comment.' });
-      req.flash('error', 'Please enter a comment.');
-      return res.redirect(req.get('referer') || '/');
+      return res.status(400).json({ error: 'Please enter a comment.' });
     }
     if (text.length > 300) {
-      if (wantsJson(req)) return res.status(400).json({ error: 'Comments can be up to 300 characters.' });
-      req.flash('error', 'Comments can be up to 300 characters.');
-      return res.redirect(req.get('referer') || '/');
+      return res.status(400).json({ error: 'Comments can be up to 300 characters.' });
     }
 
     post.comments.push({ author: req.session.user.id, text });
@@ -566,38 +551,29 @@ router.post('/:id/comments', requireAuth, async (req, res, next) => {
       },
     };
 
-    if (wantsJson(req)) {
-      return res.status(201).json({ comment, commentsCount: post.comments.length });
-    }
-    res.redirect(req.get('referer') || '/');
+    return res.status(201).json({ comment, commentsCount: post.comments.length });
   } catch (error) {
     next(error);
   }
 });
 
-const handleDeleteComment = async (req, res, next) => {
+router.delete('/:id/comments/:commentId', requireAuth, async (req, res, next) => {
   try {
     if (
       !mongoose.Types.ObjectId.isValid(req.params.id) ||
       !mongoose.Types.ObjectId.isValid(req.params.commentId)
     ) {
-      return wantsJson(req)
-        ? res.status(404).json({ error: 'Comment not found.' })
-        : res.status(404).render('error', { title: 'Comment not found', message: 'We couldn’t find that comment.' });
+      return res.status(404).json({ error: 'Comment not found.' });
     }
 
     const post = await Post.findById(req.params.id);
     if (!post) {
-      return wantsJson(req)
-        ? res.status(404).json({ error: 'Post not found.' })
-        : res.status(404).render('error', { title: 'Post not found', message: 'We couldn’t find that post.' });
+      return res.status(404).json({ error: 'Post not found.' });
     }
 
     const comment = post.comments.id(req.params.commentId);
     if (!comment) {
-      return wantsJson(req)
-        ? res.status(404).json({ error: 'Comment not found.' })
-        : res.status(404).render('error', { title: 'Comment not found', message: 'We couldn’t find that comment.' });
+      return res.status(404).json({ error: 'Comment not found.' });
     }
 
     const userId = req.session.user.id;
@@ -606,34 +582,27 @@ const handleDeleteComment = async (req, res, next) => {
       post.author.toString() === userId;
 
     if (!canDelete) {
-      return wantsJson(req)
-        ? res.status(403).json({ error: 'You do not have permission to delete this comment.' })
-        : res.status(403).render('error', { title: 'Access denied', message: 'You cannot delete that comment.' });
+      return res.status(403).json({ error: 'You do not have permission to delete this comment.' });
     }
 
     post.comments.pull({ _id: comment._id });
     await post.save();
     await Notification.deleteMany({ commentId: comment._id });
 
-    if (wantsJson(req)) {
-      return res.json({ deletedId: req.params.commentId, commentsCount: post.comments.length });
-    }
-    res.redirect(req.get('referer') || '/');
+    return res.json({ deletedId: req.params.commentId, commentsCount: post.comments.length });
   } catch (error) {
     next(error);
   }
-};
-
-router.delete('/:id/comments/:commentId', requireAuth, handleDeleteComment);
+});
 
 router.get('/:id/download', requireAuth, async (req, res, next) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-      return res.status(404).render('error', { title: 'Post not found', message: 'We couldn’t find that post.' });
+      return res.status(404).json({ error: 'Post not found.' });
     }
     const post = await Post.findById(req.params.id).populate('author', 'username');
     if (!post) {
-      return res.status(404).render('error', { title: 'Post not found', message: 'We couldn’t find that post.' });
+      return res.status(404).json({ error: 'Post not found.' });
     }
 
     const safeUsername = (post.author?.username || 'frame').replace(/[^a-z0-9_-]/gi, '') || 'frame';
@@ -648,7 +617,7 @@ router.get('/:id/download', requireAuth, async (req, res, next) => {
       const photos = post.photos;
       const index = Number.parseInt(String(req.query.index ?? '0'), 10);
       if (!Number.isInteger(index) || index < 0 || index >= photos.length) {
-        return res.status(404).render('error', { title: 'Photo not found', message: 'We couldn’t find that photo.' });
+        return res.status(404).json({ error: 'Photo not found.' });
       }
       mediaUrl = photos[index];
       baseName = photos.length > 1 ? `${baseName}-photo-${index + 1}` : baseName;
@@ -659,7 +628,7 @@ router.get('/:id/download', requireAuth, async (req, res, next) => {
       try {
         await fs.access(filePath);
       } catch {
-        return res.status(404).render('error', { title: 'Media not found', message: 'We couldn’t find that file.' });
+        return res.status(404).json({ error: 'Media file not found.' });
       }
       const ext = path.extname(filePath).toLowerCase() || (post.isVideo ? '.mp4' : '.jpg');
       return res.download(filePath, `${baseName}${ext}`);
@@ -667,14 +636,14 @@ router.get('/:id/download', requireAuth, async (req, res, next) => {
 
     const parsed = new URL(mediaUrl);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      return res.status(400).render('error', { title: 'Invalid media', message: 'Unable to download this media file.' });
+      return res.status(400).json({ error: 'Unable to download this media file.' });
     }
 
     const upstream = await fetch(parsed.toString(), {
       signal: AbortSignal.timeout(20000),
     });
     if (!upstream.ok || !upstream.body) {
-      return res.status(502).render('error', { title: 'Download unavailable', message: 'Could not retrieve that media file right now.' });
+      return res.status(502).json({ error: 'Could not retrieve that media file right now.' });
     }
 
     const contentType = upstream.headers.get('content-type')?.split(';')[0].trim() || '';
@@ -694,7 +663,7 @@ router.get('/:id/download', requireAuth, async (req, res, next) => {
 router.get('/:id', requireAuth, async (req, res, next) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-      return res.status(404).render('error', { title: 'Post not found', message: 'We couldn’t find that post.' });
+      return res.status(404).json({ error: 'Post not found.' });
     }
     const [post, viewer] = await Promise.all([
       Post.findById(req.params.id)
@@ -704,10 +673,12 @@ router.get('/:id', requireAuth, async (req, res, next) => {
       User.findById(req.session.user.id).select('following'),
     ]);
     if (!post) {
-      return res.status(404).render('error', { title: 'Post not found', message: 'We couldn’t find that post.' });
+      return res.status(404).json({ error: 'Post not found.' });
     }
     const followingIds = new Set((viewer?.following || []).map((id) => id.toString()));
-    res.render('posts/show', { title: `Post by @${post.author.username}`, post, followingIds });
+    return res.json({
+      post: serializePost(post, req.session.user.id, followingIds, req.app.locals.formatDate),
+    });
   } catch (error) {
     next(error);
   }

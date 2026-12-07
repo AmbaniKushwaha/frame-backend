@@ -7,10 +7,6 @@ import User from '../models/User.js';
 export const MAX_MESSAGE_LENGTH = 1000;
 const PAGE_SIZE = 30;
 
-const wantsJson = (req) =>
-  req.headers['x-requested-with'] === 'fetch' ||
-  req.accepts(['html', 'json']) === 'json';
-
 const serializeUser = (user) => ({
   id: user.id || user._id?.toString() || '',
   name: user.name,
@@ -120,14 +116,7 @@ export const showInbox = async (req, res, next) => {
   try {
     const userId = req.session.user.id;
     const conversations = await getInboxSummaries(userId);
-    res.render('messages/index', {
-      title: 'Messages',
-      conversations,
-      activeConversation: null,
-      messages: [],
-      hasMore: false,
-      nextBefore: null,
-    });
+    return res.json({ conversations });
   } catch (error) {
     next(error);
   }
@@ -141,18 +130,12 @@ export const startConversation = async (req, res, next) => {
     }).select('name username avatar');
 
     if (!target) {
-      return wantsJson(req)
-        ? res.status(404).json({ error: 'User not found.' })
-        : res.status(404).render('error', { title: 'User not found', message: 'We couldn’t find that account.' });
+      return res.status(404).json({ error: 'User not found.' });
     }
 
     const targetId = target.id || target._id.toString();
     if (targetId === actorId) {
-      if (wantsJson(req)) {
-        return res.status(400).json({ error: 'You cannot start a conversation with yourself.' });
-      }
-      req.flash('error', 'You cannot message yourself.');
-      return res.redirect(`/users/${target.username}`);
+      return res.status(400).json({ error: 'You cannot start a conversation with yourself.' });
     }
 
     const pairKey = buildPairKey(actorId, targetId);
@@ -164,10 +147,7 @@ export const startConversation = async (req, res, next) => {
     );
 
     const convId = conversation.id || conversation._id.toString();
-    if (wantsJson(req)) {
-      return res.json({ conversationId: convId, url: `/messages/${convId}` });
-    }
-    res.redirect(`/messages/${convId}`);
+    return res.json({ conversationId: convId, url: `/messages/${convId}` });
   } catch (error) {
     next(error);
   }
@@ -178,35 +158,29 @@ export const showConversation = async (req, res, next) => {
     const userId = req.session.user.id;
     const convId = req.params.id;
     if (!mongoose.Types.ObjectId.isValid(convId)) {
-      return wantsJson(req)
-        ? res.status(404).json({ error: 'Conversation not found.' })
-        : res.status(404).render('error', { title: 'Conversation not found', message: 'We couldn’t find that conversation.' });
+      return res.status(404).json({ error: 'Conversation not found.' });
     }
 
     const conversation = await Conversation.findById(convId)
       .populate('participants', 'name username avatar');
 
     if (!conversation) {
-      return wantsJson(req)
-        ? res.status(404).json({ error: 'Conversation not found.' })
-        : res.status(404).render('error', { title: 'Conversation not found', message: 'We couldn’t find that conversation.' });
+      return res.status(404).json({ error: 'Conversation not found.' });
     }
 
     const participantIds = (conversation.participants || []).map((p) => p.id || p._id?.toString());
     if (!participantIds.includes(userId)) {
-      return wantsJson(req)
-        ? res.status(403).json({ error: 'You do not have access to this conversation.' })
-        : res.status(403).render('error', { title: 'Access denied', message: 'You cannot view someone else’s conversation.' });
+      return res.status(403).json({ error: 'You do not have access to this conversation.' });
     }
 
     const otherParticipant = (conversation.participants || []).find(
       (p) => (p.id || p._id?.toString()) !== userId,
     );
     if (!otherParticipant) {
-      return res.status(404).render('error', { title: 'User unavailable', message: 'The other participant is no longer available.' });
+      return res.status(404).json({ error: 'The other participant is no longer available.' });
     }
 
-    if (wantsJson(req)) {
+    if (req.query.before) {
       const { messages, hasMore, nextBefore } = await loadPagedMessages(convId, userId, req.query.before);
       return res.json({ messages, hasMore, nextBefore });
     }
@@ -228,16 +202,19 @@ export const showConversation = async (req, res, next) => {
       });
     }
 
-    res.render('messages/index', {
-      title: 'Messages',
+    const activeConversation = {
+      id: convId,
+      otherUser: serializeUser(otherParticipant),
+    };
+
+    return res.json({
       conversations,
-      activeConversation: {
-        id: convId,
-        otherUser: serializeUser(otherParticipant),
-      },
+      activeConversation,
       messages,
       hasMore,
       nextBefore,
+      unreadMessageCount: counts.unreadMessageCount,
+      unreadNotificationCount: counts.unreadNotificationCount,
     });
   } catch (error) {
     next(error);
@@ -249,45 +226,33 @@ export const sendMessage = async (req, res, next) => {
     const senderId = req.session.user.id;
     const convId = req.params.id;
     if (!mongoose.Types.ObjectId.isValid(convId)) {
-      return wantsJson(req)
-        ? res.status(404).json({ error: 'Conversation not found.' })
-        : res.status(404).render('error', { title: 'Conversation not found', message: 'We couldn’t find that conversation.' });
+      return res.status(404).json({ error: 'Conversation not found.' });
     }
 
     const conversation = await Conversation.findById(convId)
       .populate('participants', 'name username avatar');
     if (!conversation) {
-      return wantsJson(req)
-        ? res.status(404).json({ error: 'Conversation not found.' })
-        : res.status(404).render('error', { title: 'Conversation not found', message: 'We couldn’t find that conversation.' });
+      return res.status(404).json({ error: 'Conversation not found.' });
     }
 
     const participants = conversation.participants || [];
     const participantIds = participants.map((p) => p.id || p._id?.toString());
     if (!participantIds.includes(senderId)) {
-      return wantsJson(req)
-        ? res.status(403).json({ error: 'You cannot send messages in this conversation.' })
-        : res.status(403).render('error', { title: 'Access denied', message: 'You cannot send messages in this conversation.' });
+      return res.status(403).json({ error: 'You cannot send messages in this conversation.' });
     }
 
     const recipient = participants.find((p) => (p.id || p._id?.toString()) !== senderId);
     const recipientId = recipient?.id || recipient?._id?.toString() || '';
     if (!recipientId) {
-      return wantsJson(req)
-        ? res.status(404).json({ error: 'Recipient not found.' })
-        : res.status(404).render('error', { title: 'Recipient not found', message: 'Recipient is no longer available.' });
+      return res.status(404).json({ error: 'Recipient not found.' });
     }
 
     const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     if (!rawText) {
-      if (wantsJson(req)) return res.status(400).json({ error: 'Please write a message first.' });
-      req.flash('error', 'Please write a message first.');
-      return res.redirect(`/messages/${convId}`);
+      return res.status(400).json({ error: 'Please write a message first.' });
     }
     if (rawText.length > MAX_MESSAGE_LENGTH) {
-      if (wantsJson(req)) return res.status(400).json({ error: `Messages can be up to ${MAX_MESSAGE_LENGTH} characters.` });
-      req.flash('error', `Messages can be up to ${MAX_MESSAGE_LENGTH} characters.`);
-      return res.redirect(`/messages/${convId}`);
+      return res.status(400).json({ error: `Messages can be up to ${MAX_MESSAGE_LENGTH} characters.` });
     }
 
     const created = await Message.create({
@@ -361,13 +326,9 @@ export const sendMessage = async (req, res, next) => {
       });
     }
 
-    if (wantsJson(req)) {
-      return res.status(201).json({
-        message: serializeMessage(created, senderId),
-      });
-    }
-
-    res.redirect(`/messages/${convId}`);
+    return res.status(201).json({
+      message: serializeMessage(created, senderId),
+    });
   } catch (error) {
     next(error);
   }
