@@ -9,13 +9,9 @@
     "node": ">=20.0.0"
   },
   "scripts": {
-    "start": "node server.js",
-    "dev": "nodemon server.js",
-    "client:install": "npm --prefix ../client install",
-    "client:dev": "npm --prefix ../client run dev",
-    "client:build": "npm --prefix ../client run build",
-    "build": "npm --prefix ../client install && npm --prefix ../client run build"
-  },
+  "start": "node server.js",
+  "dev": "nodemon server.js"
+},
   "dependencies": {
     "@imagekit/nodejs": "^7.15.0",
     "bcryptjs": "^2.4.3",
