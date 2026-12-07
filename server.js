@@ -4,6 +4,12 @@ import connectDatabase, { redactMongoUriCredentials } from './config/db.js';
 import { redactEmailSecrets } from './config/email.js';
 import { attachSocketServer } from './config/socket.js';
 import { getAllowedFrontendOrigins } from './middleware/security.js';
+import cors from "cors";
+
+app.use(cors({
+  origin: process.env.FRONTEND_URL,
+  credentials: true
+}));
 
 const port = Number(process.env.PORT || 5000);
 const host = process.env.HOST || '0.0.0.0';
