@@ -28,10 +28,7 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 
-app.use(cors({
-  origin: process.env.FRONTEND_URL,
-  credentials: true
-}));
+
 
 app.set('trust proxy', 1);
 app.locals.formatDate = (date) =>
@@ -113,6 +110,11 @@ app.use(async (req, res, next) => {
 app.use(csrfProtection);
 
 app.use('/api', apiRoutes);
+
+app.use(cors({
+  origin: process.env.FRONTEND_URL,
+  credentials: true
+}));
 
 const getUploadErrorMessage = (error) => {
   if (error.code === 'LIMIT_FILE_SIZE') {
