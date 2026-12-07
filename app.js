@@ -19,11 +19,20 @@ import Notification from './models/Notification.js';
 import Message from './models/Message.js';
 import User from './models/User.js';
 import apiRoutes from './routes/apiRoutes.js';
+import cors from "cors";
+
+
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+
+app.use(cors({
+  origin: process.env.FRONTEND_URL,
+  credentials: true
+}));
+
 app.set('trust proxy', 1);
 app.locals.formatDate = (date) =>
   new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(date);

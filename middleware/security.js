@@ -35,7 +35,13 @@ const normalizeOrigin = (value = '') => {
 };
 
 export const getAllowedFrontendOrigins = () => {
-  const raw = process.env.FRONTEND_ORIGIN || '';
+  const raw = [
+    process.env.FRONTEND_ORIGIN,
+    process.env.FRONTEND_URL,
+    process.env.CORS_ORIGIN,
+  ]
+    .filter(Boolean)
+    .join(',');
   const origins = new Set();
   for (const part of raw.split(',')) {
     const trimmed = part.trim();
