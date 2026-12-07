@@ -5,7 +5,7 @@ import { redactEmailSecrets } from './config/email.js';
 import { attachSocketServer } from './config/socket.js';
 import { getAllowedFrontendOrigins } from './middleware/security.js';
 
-const port = Number(process.env.PORT || 3000);
+const port = Number(process.env.PORT || 5000);
 const host = process.env.HOST || '0.0.0.0';
 
 process.on('unhandledRejection', (reason) => {

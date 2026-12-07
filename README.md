@@ -19,16 +19,16 @@ The project has two separate folders:
    - In `client/`: `npm install`
 2. Configure environment variables:
    - In `frame/`: copy `.env.example` to `.env` (loaded automatically via `dotenv`) and set `MONGODB_URI`, a long random `SESSION_SECRET`, `FRONTEND_ORIGIN=http://localhost:5173`, `APP_BASE_URL=http://localhost:5173`, your ImageKit credentials (`IMAGEKIT_PUBLIC_KEY`, `IMAGEKIT_PRIVATE_KEY`, `IMAGEKIT_URL_ENDPOINT`), SMTP settings (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`), and `GOOGLE_CLIENT_ID` if you enable Continue with Google.
-   - In `client/`: copy `.env.example` to `.env` and set `VITE_API_BASE_URL=http://localhost:3000`.
+   - In `client/`: copy `.env.example` to `.env` and set `VITE_API_BASE_URL=http://localhost:5000`.
 3. Run locally:
-   - **React frontend + Express API:** Run `npm run dev` in `frame/` (`http://localhost:3000`) and `npm run dev` in `client/` (`http://localhost:5173`). Add `http://localhost:5173` under Authorized JavaScript origins in Google Cloud Console if testing Google Sign-In.
+   - **React frontend + Express API:** Run `npm run dev` in `frame/` (`http://localhost:5000`) and `npm run dev` in `client/` (`http://localhost:5173`). Add `http://localhost:5173` under Authorized JavaScript origins in Google Cloud Console if testing Google Sign-In.
 
 ## Email Delivery Setup (Password Reset & Confirmation)
 
 Password reset links (built from `APP_BASE_URL`) and password-change confirmation emails use a single reusable Nodemailer SMTP transporter configured from `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM`.
 
 1. **Choose an SMTP provider** (such as Gmail with an App Password, Brevo, Resend SMTP, Postmark, or Mailtrap for local testing) and copy the host, port (`587` with `SMTP_SECURE=false` for STARTTLS, or `465` with `SMTP_SECURE=true` for implicit TLS), username, password, and verified sender address (`SMTP_FROM`).
-2. **Local development:** Set `APP_BASE_URL=http://localhost:3000` and your `SMTP_*` values in `.env`. Never hardcode credentials or commit `.env`.
+2. **Local development:** Set `APP_BASE_URL=http://localhost:5173` and your `SMTP_*` values in `.env`. Never hardcode credentials or commit `.env`.
 3. **Render production:** Set `APP_BASE_URL=https://<your-service>.onrender.com` along with `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM` in Render’s **Environment Variables** panel.
 4. If SMTP settings are missing or delivery fails, Frame never logs credentials or claims the email was sent, and reports a safe neutral message without disclosing whether an account exists.
 
